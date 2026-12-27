@@ -21,6 +21,8 @@ interface EnemyEntity {
   dir: Dir;
   mode: EnemyMode;
   releaseTimer: number;
+  decidedCol: number;
+  decidedRow: number;
   scatterTarget: Vec2;
   snoFlavor: [string, string, string];
 }
@@ -185,9 +187,11 @@ export class CashChompMiniGame {
   // Player State
   private px = 10.5;
   private py = 15.5;
-  private pDir: Dir = 'left';
-  private pFacing: Dir = 'left';
-  private queuedDir: Dir = 'left';
+  private pDir: Dir = 'none';
+  private pFacing: Dir = 'right';
+  private queuedDir: Dir = 'none';
+  private queuedTimer = 0;
+  private heldDirs: Dir[] = [];
   private invulnTimer = 0;
 
   // Enemies
@@ -207,7 +211,7 @@ export class CashChompMiniGame {
   private gameOver = false;
   private levelClearTimer = 0;
   private hitFreezeTimer = 0;
-  private readyTimer = 0.85;
+  private readyTimer = 0.45;
   private snoConesEaten = 0;
   private hamsEaten = 0;
   private billsEaten = 0;
@@ -224,9 +228,12 @@ export class CashChompMiniGame {
   private swipeStartX = 0;
   private swipeStartY = 0;
   private swiping = false;
+  private swipeFiredDir: Dir | null = null;
 
   // Bound Listeners
   private boundKeyDown: (e: KeyboardEvent) => void;
+  private boundKeyUp: (e: KeyboardEvent) => void;
+  private boundBlur: () => void;
   private boundResize: () => void;
 
   constructor(container: HTMLElement, callbacks: CashChompCallbacks) {
@@ -234,12 +241,16 @@ export class CashChompMiniGame {
     this.callbacks = callbacks;
 
     this.boundKeyDown = this.onKeyDown.bind(this);
+    this.boundKeyUp = this.onKeyUp.bind(this);
+    this.boundBlur = this.onWindowBlur.bind(this);
     this.boundResize = this.resizeCanvas.bind(this);
 
     this.buildDom();
     this.startNewGame();
 
     window.addEventListener('keydown', this.boundKeyDown);
+    window.addEventListener('keyup', this.boundKeyUp);
+    window.addEventListener('blur', this.boundBlur);
     window.addEventListener('resize', this.boundResize);
 
     this.lastTs = performance.now();
@@ -330,10 +341,11 @@ export class CashChompMiniGame {
       }
     });
 
-    // Touch / Mouse Swipe & Tap-to-Steer directly on Canvas
+    // Touch / Mouse Deliberate Swipe Steering (No accidental click-to-turn or finger-lift wiggle turns!)
     this.canvas.addEventListener('pointerdown', (e) => {
       audioEngine.unlock();
       this.swiping = true;
+      this.swipeFiredDir = null;
       this.swipeStartX = e.clientX;
       this.swipeStartY = e.clientY;
     });
@@ -342,43 +354,27 @@ export class CashChompMiniGame {
       if (!this.swiping) return;
       const dx = e.clientX - this.swipeStartX;
       const dy = e.clientY - this.swipeStartY;
-      if (Math.hypot(dx, dy) >= 22) {
-        if (Math.abs(dx) > Math.abs(dy)) {
-          this.setDesiredDir(dx > 0 ? 'right' : 'left');
-        } else {
-          this.setDesiredDir(dy > 0 ? 'down' : 'up');
+      const threshold = this.swipeFiredDir ? 32 : 24;
+      if (Math.hypot(dx, dy) >= threshold) {
+        const dir: Dir =
+          Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+        if (dir !== this.swipeFiredDir) {
+          this.setDesiredDir(dir);
+          this.swipeFiredDir = dir;
+          this.swipeStartX = e.clientX;
+          this.swipeStartY = e.clientY;
         }
-        this.swipeStartX = e.clientX;
-        this.swipeStartY = e.clientY;
       }
     });
 
-    this.canvas.addEventListener('pointerup', (e) => {
-      if (!this.swiping) return;
-      const dx = e.clientX - this.swipeStartX;
-      const dy = e.clientY - this.swipeStartY;
+    this.canvas.addEventListener('pointerup', () => {
       this.swiping = false;
-      // Short tap relative to Pegman's canvas position steers toward tap!
-      if (Math.hypot(dx, dy) < 18) {
-        const rect = this.canvas.getBoundingClientRect();
-        const clickX = e.clientX - rect.left;
-        const clickY = e.clientY - rect.top;
-        const headScreenX = this.boardOffsetX + this.px * this.cellSize;
-        const headScreenY = this.boardOffsetY + this.py * this.cellSize;
-        const rdx = clickX - headScreenX;
-        const rdy = clickY - headScreenY;
-        if (Math.hypot(rdx, rdy) > 12) {
-          if (Math.abs(rdx) > Math.abs(rdy)) {
-            this.setDesiredDir(rdx > 0 ? 'right' : 'left');
-          } else {
-            this.setDesiredDir(rdy > 0 ? 'down' : 'up');
-          }
-        }
-      }
+      this.swipeFiredDir = null;
     });
 
     this.canvas.addEventListener('pointercancel', () => {
       this.swiping = false;
+      this.swipeFiredDir = null;
     });
 
     this.resizeCanvas();
@@ -417,6 +413,7 @@ export class CashChompMiniGame {
     this.coinsEaten = 0;
     this.pops = [];
     this.particles = [];
+    this.heldDirs = [];
     this.statusOverlayEl.classList.add('hidden');
     this.pauseBtnEl.disabled = false;
     this.pauseBtnEl.textContent = '⏸ PAUSE';
@@ -434,7 +431,7 @@ export class CashChompMiniGame {
     this.powerCombo = 0;
     this.levelClearTimer = 0;
     this.hitFreezeTimer = 0;
-    this.readyTimer = 0.75;
+    this.readyTimer = 0.45;
 
     for (let r = 0; r < ROWS; r++) {
       const rowStr = MAZE_TEMPLATE[r];
@@ -475,10 +472,11 @@ export class CashChompMiniGame {
   private resetPositions(): void {
     this.px = 10.5;
     this.py = 15.5;
-    this.pDir = 'left';
-    this.pFacing = 'left';
-    this.queuedDir = 'left';
-    this.invulnTimer = 0.9;
+    this.pDir = 'none';
+    this.pFacing = 'right';
+    this.queuedDir = 'none';
+    this.queuedTimer = 0;
+    this.invulnTimer = 1.0;
     this.powerTimer = 0;
     this.powerCombo = 0;
 
@@ -494,6 +492,8 @@ export class CashChompMiniGame {
         dir: 'left',
         mode: 'active',
         releaseTimer: 0,
+        decidedCol: -1,
+        decidedRow: -1,
         scatterTarget: { x: 19, y: 1 },
         snoFlavor: ['#ff2e93', '#00e5ff', '#ffe600'],
       },
@@ -506,7 +506,9 @@ export class CashChompMiniGame {
         y: 9.5,
         dir: 'up',
         mode: 'pen',
-        releaseTimer: 1.5,
+        releaseTimer: 0.7,
+        decidedCol: -1,
+        decidedRow: -1,
         scatterTarget: { x: 1, y: 1 },
         snoFlavor: ['#ff6ec7', '#00f5d4', '#ffd426'],
       },
@@ -519,7 +521,9 @@ export class CashChompMiniGame {
         y: 9.5,
         dir: 'up',
         mode: 'pen',
-        releaseTimer: 3.4,
+        releaseTimer: 1.8,
+        decidedCol: -1,
+        decidedRow: -1,
         scatterTarget: { x: 19, y: 19 },
         snoFlavor: ['#39ff14', '#00f0ff', '#ff007f'],
       },
@@ -532,7 +536,9 @@ export class CashChompMiniGame {
         y: 9.5,
         dir: 'up',
         mode: 'pen',
-        releaseTimer: 5.2,
+        releaseTimer: 3.0,
+        decidedCol: -1,
+        decidedRow: -1,
         scatterTarget: { x: 1, y: 19 },
         snoFlavor: ['#ffbe0b', '#ff2e93', '#00f5ff'],
       },
@@ -543,21 +549,25 @@ export class CashChompMiniGame {
     if (dir === 'none' || this.gameOver) return;
     if (this.paused) this.togglePause(false);
     this.queuedDir = dir;
+    this.queuedTimer = 0.22;
+  }
+
+  private keyToDir(key: string): Dir | null {
+    if (key === 'ArrowLeft' || key === 'a' || key === 'A') return 'left';
+    if (key === 'ArrowRight' || key === 'd' || key === 'D') return 'right';
+    if (key === 'ArrowUp' || key === 'w' || key === 'W') return 'up';
+    if (key === 'ArrowDown' || key === 's' || key === 'S') return 'down';
+    return null;
   }
 
   private onKeyDown(e: KeyboardEvent): void {
-    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+    const dir = this.keyToDir(e.key);
+    if (dir) {
       e.preventDefault();
-      this.setDesiredDir('left');
-    } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-      e.preventDefault();
-      this.setDesiredDir('right');
-    } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
-      e.preventDefault();
-      this.setDesiredDir('up');
-    } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-      e.preventDefault();
-      this.setDesiredDir('down');
+      const idx = this.heldDirs.indexOf(dir);
+      if (idx !== -1) this.heldDirs.splice(idx, 1);
+      this.heldDirs.push(dir);
+      this.setDesiredDir(dir);
     } else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
       if (!this.gameOver && this.lives > 0) {
         e.preventDefault();
@@ -567,6 +577,20 @@ export class CashChompMiniGame {
       e.preventDefault();
       this.startNewGame();
     }
+  }
+
+  private onKeyUp(e: KeyboardEvent): void {
+    const dir = this.keyToDir(e.key);
+    if (dir) {
+      const idx = this.heldDirs.indexOf(dir);
+      if (idx !== -1) this.heldDirs.splice(idx, 1);
+    }
+  }
+
+  private onWindowBlur(): void {
+    this.heldDirs = [];
+    this.swiping = false;
+    this.swipeFiredDir = null;
   }
 
   private togglePause(force?: boolean): void {
@@ -676,31 +700,50 @@ export class CashChompMiniGame {
   }
 
   private updatePlayer(dt: number): void {
+    if (this.heldDirs.length > 0) {
+      this.queuedDir = this.heldDirs[this.heldDirs.length - 1];
+      this.queuedTimer = 0.22;
+    } else if (this.queuedTimer > 0) {
+      this.queuedTimer = Math.max(0, this.queuedTimer - dt);
+      if (this.queuedTimer === 0) this.queuedDir = 'none';
+    }
+
     const speed = (6.3 + Math.min(1.4, (this.level - 1) * 0.25)) * (this.powerTimer > 0 ? 1.08 : 1.0);
     const col = Math.floor(this.px);
     const row = Math.floor(this.py);
     const cx = col + 0.5;
     const cy = row + 0.5;
 
-    // 1. Instant 180-degree reversal
-    if (this.queuedDir !== 'none' && this.queuedDir === OPPOSITE_DIR[this.pDir]) {
-      this.pDir = this.queuedDir;
-      this.pFacing = this.pDir;
-    }
-
-    // 2. Smooth buffered 90-degree turn near tile center
-    if (this.queuedDir !== 'none' && this.queuedDir !== this.pDir) {
-      const distToCenter = Math.hypot(this.px - cx, this.py - cy);
-      const qv = DIR_VEC[this.queuedDir];
-      if (distToCenter <= 0.28 && this.isWalkableForPlayer(col + qv.x, row + qv.y)) {
-        this.px = cx;
-        this.py = cy;
+    // Strictly manual turning: never executes stale buffers or auto-turns into corridors
+    if (this.queuedDir !== 'none') {
+      if (this.pDir === 'none') {
+        const qv = DIR_VEC[this.queuedDir];
+        if (this.isWalkableForPlayer(col + qv.x, row + qv.y)) {
+          this.pDir = this.queuedDir;
+          this.pFacing = this.pDir;
+          this.queuedDir = 'none';
+          this.queuedTimer = 0;
+        }
+      } else if (this.queuedDir === OPPOSITE_DIR[this.pDir]) {
         this.pDir = this.queuedDir;
         this.pFacing = this.pDir;
+        this.queuedDir = 'none';
+        this.queuedTimer = 0;
+      } else if (this.queuedDir !== this.pDir) {
+        const distToCenter = Math.hypot(this.px - cx, this.py - cy);
+        const qv = DIR_VEC[this.queuedDir];
+        if (distToCenter <= 0.26 && this.isWalkableForPlayer(col + qv.x, row + qv.y)) {
+          this.px = cx;
+          this.py = cy;
+          this.pDir = this.queuedDir;
+          this.pFacing = this.pDir;
+          this.queuedDir = 'none';
+          this.queuedTimer = 0;
+        }
       }
     }
 
-    // 3. Advance smoothly along pDir
+    // Advance smoothly along pDir
     if (this.pDir !== 'none') {
       const v = DIR_VEC[this.pDir];
       const nextX = this.px + v.x * speed * dt;
@@ -735,7 +778,7 @@ export class CashChompMiniGame {
       }
     }
 
-    // 4. Warp tunnel wrap on Row 9
+    // Warp tunnel wrap on Row 9
     if (this.px < 0.05) {
       this.px = COLS - 0.06;
     } else if (this.px >= COLS - 0.05) {
@@ -860,13 +903,15 @@ export class CashChompMiniGame {
         const rv = DIR_VEC[rev];
         if (this.isWalkableForEnemy(col + rv.x, row + rv.y, false)) {
           e.dir = rev;
+          e.decidedCol = -1;
+          e.decidedRow = -1;
         }
       }
     }
   }
 
   private updateEnemies(dt: number): void {
-    const baseSpeed = 4.65 + Math.min(1.5, (this.level - 1) * 0.28);
+    const baseSpeed = 5.05 + Math.min(1.5, (this.level - 1) * 0.28);
 
     for (const e of this.enemies) {
       if (e.mode === 'pen') {
@@ -880,7 +925,7 @@ export class CashChompMiniGame {
       }
 
       if (e.mode === 'exiting') {
-        const exitSpeed = 4.2;
+        const exitSpeed = 4.6;
         if (Math.abs(e.x - 10.5) > 0.08) {
           e.x += Math.sign(10.5 - e.x) * Math.min(Math.abs(10.5 - e.x), exitSpeed * dt);
         } else {
@@ -890,6 +935,8 @@ export class CashChompMiniGame {
             e.y = 7.5;
             e.mode = this.powerTimer > 0 ? 'frightened' : 'active';
             e.dir = e.variant === 0 ? 'left' : 'right';
+            e.decidedCol = -1;
+            e.decidedRow = -1;
           }
         }
         continue;
@@ -902,7 +949,9 @@ export class CashChompMiniGame {
         if (e.y >= 9.5) {
           e.y = 9.5;
           e.mode = 'pen';
-          e.releaseTimer = 1.1;
+          e.releaseTimer = 0.9;
+          e.decidedCol = -1;
+          e.decidedRow = -1;
         }
         continue;
       }
@@ -922,48 +971,133 @@ export class CashChompMiniGame {
         continue;
       }
 
-      const col = Math.floor(e.x);
-      const row = Math.floor(e.y);
-      const cx = col + 0.5;
-      const cy = row + 0.5;
-      const v = DIR_VEC[e.dir];
+      // Framerate-independent exact tile-center step consumption so chasers glide smoothly!
+      let distLeft = speed * dt;
+      let guard = 0;
 
-      const prevDist = Math.hypot(e.x - cx, e.y - cy);
-      let nx = e.x + v.x * speed * dt;
-      let ny = e.y + v.y * speed * dt;
+      while (distLeft > 1e-6 && guard++ < 4) {
+        const col = Math.max(0, Math.min(COLS - 1, Math.floor(e.x)));
+        const row = Math.max(0, Math.min(ROWS - 1, Math.floor(e.y)));
+        const cx = col + 0.5;
+        const cy = row + 0.5;
 
-      // Check if we crossed or arrived at tile center
-      const crossedCenter =
-        (v.x > 0 && e.x <= cx && nx >= cx) ||
-        (v.x < 0 && e.x >= cx && nx <= cx) ||
-        (v.y > 0 && e.y <= cy && ny >= cy) ||
-        (v.y < 0 && e.y >= cy && ny <= cy) ||
-        prevDist < 0.04;
+        if (e.dir === 'left' || e.dir === 'right') e.y = cy;
+        else if (e.dir === 'up' || e.dir === 'down') e.x = cx;
 
-      if (crossedCenter) {
-        e.x = cx;
-        e.y = cy;
-        e.dir = this.chooseEnemyDirection(e, col, row);
-        const nv = DIR_VEC[e.dir];
-        nx = e.x + nv.x * speed * dt * 0.5;
-        ny = e.y + nv.y * speed * dt * 0.5;
+        const v = DIR_VEC[e.dir];
+        const distToCenter = (cx - e.x) * v.x + (cy - e.y) * v.y;
+
+        if (distToCenter > 1e-5) {
+          if (distLeft >= distToCenter) {
+            e.x = cx;
+            e.y = cy;
+            distLeft -= distToCenter;
+            e.dir = this.chooseEnemyDirection(e, col, row);
+            e.decidedCol = col;
+            e.decidedRow = row;
+            continue;
+          } else {
+            e.x += v.x * distLeft;
+            e.y += v.y * distLeft;
+            distLeft = 0;
+            break;
+          }
+        }
+
+        if (e.decidedCol !== col || e.decidedRow !== row) {
+          e.x = cx;
+          e.y = cy;
+          e.dir = this.chooseEnemyDirection(e, col, row);
+          e.decidedCol = col;
+          e.decidedRow = row;
+        }
+
+        let fv = DIR_VEC[e.dir];
+        if (!this.isWalkableForEnemy(col + fv.x, row + fv.y, false)) {
+          e.x = cx;
+          e.y = cy;
+          e.dir = this.chooseEnemyDirection(e, col, row);
+          e.decidedCol = col;
+          e.decidedRow = row;
+          fv = DIR_VEC[e.dir];
+          if (!this.isWalkableForEnemy(col + fv.x, row + fv.y, false)) break;
+        }
+
+        const distToBorder =
+          fv.x > 0
+            ? col + 1 - e.x + 1e-4
+            : fv.x < 0
+              ? e.x - col + 1e-4
+              : fv.y > 0
+                ? row + 1 - e.y + 1e-4
+                : e.y - row + 1e-4;
+
+        const step = Math.min(distLeft, Math.max(1e-4, distToBorder));
+        e.x += fv.x * step;
+        e.y += fv.y * step;
+        distLeft -= step;
+
+        // Warp tunnel wrap
+        if (e.x < 0.02) {
+          e.x = COLS - 0.04;
+          e.decidedCol = -1;
+          e.decidedRow = -1;
+        } else if (e.x >= COLS - 0.02) {
+          e.x = 0.04;
+          e.decidedCol = -1;
+          e.decidedRow = -1;
+        }
       }
-
-      // Safety wall check
-      const fv = DIR_VEC[e.dir];
-      if (!this.isWalkableForEnemy(col + fv.x, row + fv.y, false)) {
-        e.x = cx;
-        e.y = cy;
-        e.dir = this.chooseEnemyDirection(e, col, row);
-      } else {
-        e.x = nx;
-        e.y = ny;
-      }
-
-      // Warp tunnel wrap
-      if (e.x < 0.05) e.x = COLS - 0.06;
-      else if (e.x >= COLS - 0.05) e.x = 0.06;
     }
+  }
+
+  private bfsNextDir(
+    startCol: number,
+    startRow: number,
+    targetCol: number,
+    targetRow: number,
+    legalDirs: Dir[]
+  ): Dir | null {
+    const tc = Math.max(0, Math.min(COLS - 1, Math.floor(targetCol)));
+    const tr = Math.max(0, Math.min(ROWS - 1, Math.floor(targetRow)));
+    const visited = new Uint8Array(ROWS * COLS);
+    const queue: Array<[number, number, Dir]> = [];
+    visited[startRow * COLS + startCol] = 1;
+
+    for (const d of legalDirs) {
+      const dv = DIR_VEC[d];
+      let nc = startCol + dv.x;
+      const nr = startRow + dv.y;
+      if (nr === 9 && nc < 0) nc = COLS - 1;
+      else if (nr === 9 && nc >= COLS) nc = 0;
+      if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS) continue;
+      if (nc === tc && nr === tr) return d;
+      const idx = nr * COLS + nc;
+      if (!visited[idx]) {
+        visited[idx] = 1;
+        queue.push([nc, nr, d]);
+      }
+    }
+
+    let head = 0;
+    while (head < queue.length) {
+      const [cc, cr, firstDir] = queue[head++];
+      for (const d of CARDINAL_DIRS) {
+        const dv = DIR_VEC[d];
+        let nc = cc + dv.x;
+        const nr = cr + dv.y;
+        if (nr === 9 && nc < 0) nc = COLS - 1;
+        else if (nr === 9 && nc >= COLS) nc = 0;
+        if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS) continue;
+        if (!this.isWalkableForEnemy(nc, nr, false)) continue;
+        const idx = nr * COLS + nc;
+        if (visited[idx]) continue;
+        if (nc === tc && nr === tr) return firstDir;
+        visited[idx] = 1;
+        queue.push([nc, nr, firstDir]);
+      }
+    }
+    return null;
   }
 
   private chooseEnemyDirection(e: EnemyEntity, col: number, row: number): Dir {
@@ -980,59 +1114,80 @@ export class CashChompMiniGame {
     if (legal.length === 0) {
       const rv = DIR_VEC[rev];
       if (this.isWalkableForEnemy(col + rv.x, row + rv.y, false)) return rev;
-      return 'left';
+      const any = CARDINAL_DIRS.find((d) =>
+        this.isWalkableForEnemy(col + DIR_VEC[d].x, row + DIR_VEC[d].y, false)
+      );
+      return any ?? 'left';
     }
     if (legal.length === 1) return legal[0];
 
-    // Pick target tile depending on mode & enemy personality
-    let targetX = this.px;
-    let targetY = this.py;
-
-    if (e.mode === 'eaten') {
-      targetX = 10.5;
-      targetY = 7.5;
-    } else if (e.mode === 'frightened') {
-      // Run AWAY from flaming-hair Pegman!
+    if (e.mode === 'frightened') {
+      // Sno Cones & Hams actively flee away from flaming-hair Stackman!
       let bestDir = legal[0];
       let maxDist = -Infinity;
       for (const d of legal) {
         const dv = DIR_VEC[d];
         const dist = Math.hypot(col + dv.x + 0.5 - this.px, row + dv.y + 0.5 - this.py);
-        const jitter = Math.random() * 0.9;
+        const jitter = Math.random() * 0.45;
         if (dist + jitter > maxDist) {
           maxDist = dist + jitter;
           bestDir = d;
         }
       }
       return bestDir;
-    } else {
-      // Alternate chase & scatter gently so maze feels classic & fair
-      const scatterCycle = this.elapsed % 24 > 19;
-      if (scatterCycle) {
-        targetX = e.scatterTarget.x;
-        targetY = e.scatterTarget.y;
-      } else if (e.kind === 'pig_head' && e.variant === 0) {
-        // Ambush 3 tiles ahead of Pegman!
-        const pv = DIR_VEC[this.pFacing];
-        targetX = this.px + pv.x * 3;
-        targetY = this.py + pv.y * 3;
-      } else if (e.kind === 'pig_head' && e.variant === 1) {
-        // Playful patrol/roam
-        if (Math.random() < 0.32) {
-          return legal[Math.floor(Math.random() * legal.length)];
+    }
+
+    if (e.mode === 'eaten') {
+      const bfsDir = this.bfsNextDir(col, row, 10, 7, legal);
+      if (bfsDir) return bfsDir;
+    }
+
+    const scatterCycle = this.elapsed % 24 > 21.5;
+    let targetX = Math.floor(this.px);
+    let targetY = Math.floor(this.py);
+
+    if (scatterCycle) {
+      targetX = e.scatterTarget.x;
+      targetY = e.scatterTarget.y;
+    } else if (e.kind === 'ice_cube' && e.variant === 0) {
+      // Direct relentless BFS hunter straight toward Stackman
+      const bfsDir = this.bfsNextDir(col, row, targetX, targetY, legal);
+      if (bfsDir) return bfsDir;
+    } else if (e.kind === 'pig_head' && e.variant === 0) {
+      // Ambush 3 tiles ahead of Stackman using BFS
+      const pv = DIR_VEC[this.pFacing];
+      let ax = targetX;
+      let ay = targetY;
+      for (let step = 3; step >= 1; step--) {
+        const cx = targetX + pv.x * step;
+        const cy = targetY + pv.y * step;
+        if (this.isWalkableForEnemy(cx, cy, false)) {
+          ax = cx;
+          ay = cy;
+          break;
         }
-      } else if (e.kind === 'ice_cube' && e.variant === 1) {
-        // Flanking offset
-        targetX = this.px + (this.px < 10.5 ? 2.5 : -2.5);
-        targetY = this.py;
       }
+      const bfsDir = this.bfsNextDir(col, row, ax, ay, legal);
+      if (bfsDir) return bfsDir;
+    } else if (e.kind === 'ice_cube' && e.variant === 1) {
+      // Flanking Ice Cube: locks onto Stackman via BFS within 8 tiles
+      if (Math.hypot(col + 0.5 - this.px, row + 0.5 - this.py) <= 8.0) {
+        const bfsDir = this.bfsNextDir(col, row, targetX, targetY, legal);
+        if (bfsDir) return bfsDir;
+      } else {
+        targetX = Math.max(1, Math.min(COLS - 2, targetX + (this.px < 10.5 ? 3 : -3)));
+      }
+    } else if (e.kind === 'pig_head' && e.variant === 1) {
+      // Pincer Pig Head: relentless BFS chase
+      const bfsDir = this.bfsNextDir(col, row, targetX, targetY, legal);
+      if (bfsDir) return bfsDir;
     }
 
     let bestDir = legal[0];
     let minDist = Infinity;
     for (const d of legal) {
       const dv = DIR_VEC[d];
-      const dist = Math.hypot(col + dv.x + 0.5 - targetX, row + dv.y + 0.5 - targetY);
+      const dist = Math.hypot(col + dv.x + 0.5 - (targetX + 0.5), row + dv.y + 0.5 - (targetY + 0.5));
       if (dist < minDist) {
         minDist = dist;
         bestDir = d;
@@ -1936,6 +2091,8 @@ export class CashChompMiniGame {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.boundKeyDown);
+    window.removeEventListener('keyup', this.boundKeyUp);
+    window.removeEventListener('blur', this.boundBlur);
     window.removeEventListener('resize', this.boundResize);
     this.container.innerHTML = '';
   }
