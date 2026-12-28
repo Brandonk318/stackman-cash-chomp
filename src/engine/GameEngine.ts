@@ -64,6 +64,7 @@ import {
   type RemoteRacerPacket,
 } from './MultiplayerManager';
 import { ReplayPlayer, ReplayRecorder, type ReplayCameraMode } from './ReplaySystem';
+import { rustPhysics } from './RustPhysicsBridge';
 import { createRoadTexture } from './signTextures';
 
 export interface GameEngineCallbacks {
@@ -484,6 +485,9 @@ export class GameEngine {
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private bloomEnabled = true;
+  private isMobileDevice = false;
+  private avgFrameMs = 16.6;
+  private adaptiveScaleDropped = false;
   private resizeObserver: ResizeObserver;
 
   private worldGroup: THREE.Group | null = null;
@@ -544,7 +548,7 @@ export class GameEngine {
   // Pooled 3D Particles + Shockwaves + Lightning Tether
   private particleMesh: THREE.InstancedMesh | null = null;
   private particles: ParticleData[] = [];
-  private readonly maxParticles = 420;
+  private maxParticles = 320;
   private shockwaves: ShockwaveRing[] = [];
   private tetherLine: THREE.Line | null = null;
   private tetherTimer = 0;
@@ -698,12 +702,28 @@ export class GameEngine {
     const width = Math.max(1, container.clientWidth || window.innerWidth);
     const height = Math.max(1, container.clientHeight || window.innerHeight);
 
+    this.isMobileDevice =
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches &&
+        window.innerWidth <= 960);
+
+    if (this.isMobileDevice) {
+      this.maxParticles = 140;
+      this.bloomEnabled = false;
+    }
+
+    // Boot compiled Rust/WebAssembly physics, traffic, rival AI & coin kernel (11KB wasm32)
+    void rustPhysics.init();
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !this.isMobileDevice,
       powerPreference: 'high-performance',
       alpha: false,
+      stencil: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const maxDpr = this.isMobileDevice ? 1.15 : 1.5;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.98;
@@ -719,9 +739,16 @@ export class GameEngine {
     container.appendChild(canvas);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(66, width / height, 0.45, 820);
+    this.camera = new THREE.PerspectiveCamera(
+      66,
+      width / height,
+      0.45,
+      this.isMobileDevice ? 320 : 680
+    );
 
-    this.setupPostProcessing(width, height);
+    if (!this.isMobileDevice) {
+      this.setupPostProcessing(width, height);
+    }
 
     this.resizeObserver = new ResizeObserver(() => {
       this.handleResize();
@@ -1474,7 +1501,7 @@ export class GameEngine {
       const composer = new EffectComposer(this.renderer);
       const renderPass = new RenderPass(this.scene, this.camera);
       const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
+        new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
         0.18,
         0.34,
         0.90
@@ -1510,7 +1537,7 @@ export class GameEngine {
       this.composer.setSize(width, height);
     }
     if (this.bloomPass) {
-      this.bloomPass.setSize(width, height);
+      this.bloomPass.setSize(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5)));
     }
   }
 
@@ -3002,12 +3029,24 @@ export class GameEngine {
 
   private startLoop(): void {
     this.lastRafTime = performance.now();
+    this.avgFrameMs = 16.6;
     const tick = (now: number) => {
       if (this.disposed || this.activeMode === 'idle') return;
       this.rafId = requestAnimationFrame(tick);
 
-      const realDt = clamp((now - this.lastRafTime) / 1000, 0.001, 0.05);
+      const rawMs = Math.max(1, now - this.lastRafTime);
       this.lastRafTime = now;
+
+      // Adaptive anti-skip frame-pacing guard: if slow mobile GPU drops below ~40fps, lower DPR & disable bloom!
+      this.avgFrameMs = this.avgFrameMs * 0.92 + Math.min(rawMs, 60) * 0.08;
+      if (!this.adaptiveScaleDropped && this.avgFrameMs > 25.5) {
+        this.adaptiveScaleDropped = true;
+        this.bloomEnabled = false;
+        this.renderer.setPixelRatio(1);
+      }
+
+      // Clamp step strictly <= 33ms so brief mobile hiccups NEVER cause teleporting/skipping!
+      const realDt = clamp(rawMs / 1000, 0.001, 0.033);
 
       if (!this.paused) {
         if (this.activeMode === 'run') {
@@ -3023,7 +3062,7 @@ export class GameEngine {
   }
 
   private renderFrame(): void {
-    if (this.bloomEnabled && this.composer) {
+    if (!this.isMobileDevice && this.bloomEnabled && this.composer) {
       try {
         this.composer.render();
         return;
@@ -3681,36 +3720,53 @@ export class GameEngine {
     const rampSurfaceY = this.activeWallRun ? this.py : this.evaluateRampInteraction(prevPz, simDt);
 
     if (!this.activeWallRun) {
-      if (this.boardActive && this.specialBoardType === 'jet') {
-        // 🚀 JET BOARD: Flies smoothly above ground obstacles with twin plasma jets!
-        const hoverY = 4.6 + Math.sin(this.worldTime * 4.5) * 0.28;
-        this.py = lerp(this.py, Math.max(hoverY, rampSurfaceY + 1.2), clamp(simDt * 6.5, 0, 1));
-        this.vy = 0;
-        this.airborne = true;
-        this.airTime += simDt;
-        if (Math.random() < simDt * 24) {
-          this.spawnParticle(
-            this.px + (Math.random() - 0.5) * 0.6,
-            this.py + 0.1,
-            this.pz + 0.9,
-            (Math.random() - 0.5) * 1.4,
-            -1.2,
-            4.0,
-            0.32,
-            0.7,
-            0,
-            Math.random() < 0.5 ? '#ff6a00' : '#00f5ff'
-          );
-        }
-      } else if (this.airborne && !this.grindingRamp) {
-        this.airTime += simDt;
-        // 🪂 GLIDE BOARD: Ultra-low descent gravity so jumps & ramps glide long distance!
-        const isGliding = this.boardActive && this.specialBoardType === 'glide' && this.vy < 0;
-        const grav = isGliding ? 8.4 : 30.5;
-        this.vy -= grav * simDt;
-        if (isGliding) {
-          this.vy = Math.max(this.vy, -3.4);
-          if (Math.random() < simDt * 18) {
+      const isJet = this.boardActive && this.specialBoardType === 'jet';
+      const isGlide = this.boardActive && this.specialBoardType === 'glide';
+      const snapSpd = this.airborne ? 21.5 : 24.0;
+      const targetXNow = this.px;
+
+      if (
+        !this.grindingRamp &&
+        rustPhysics.stepPlayer(
+          this.px,
+          this.vx,
+          this.py,
+          this.vy,
+          simDt,
+          targetXNow,
+          snapSpd,
+          this.airborne,
+          isJet,
+          isGlide,
+          rampSurfaceY,
+          this.worldTime,
+          false
+        ) &&
+        rustPhysics.playerBuf
+      ) {
+        this.py = rustPhysics.playerBuf[2];
+        this.vy = rustPhysics.playerBuf[3];
+        const landed = rustPhysics.playerBuf[4] > 0.5;
+        if (isJet) {
+          this.airborne = true;
+          this.airTime += simDt;
+          if (!this.isMobileDevice && Math.random() < simDt * 18) {
+            this.spawnParticle(
+              this.px + (Math.random() - 0.5) * 0.6,
+              this.py + 0.1,
+              this.pz + 0.9,
+              (Math.random() - 0.5) * 1.4,
+              -1.2,
+              4.0,
+              0.32,
+              0.7,
+              0,
+              Math.random() < 0.5 ? '#ff6a00' : '#00f5ff'
+            );
+          }
+        } else if (this.airborne) {
+          this.airTime += simDt;
+          if (isGlide && this.vy < 0 && !this.isMobileDevice && Math.random() < simDt * 14) {
             this.spawnParticle(
               this.px + (Math.random() > 0.5 ? 0.9 : -0.9),
               this.py + 0.35,
@@ -3724,7 +3780,26 @@ export class GameEngine {
               '#00f5ff'
             );
           }
+          if (landed) {
+            this.airborne = false;
+            this.onPlayerLand();
+          }
+        } else {
+          this.airTime = 0;
         }
+      } else if (isJet) {
+        // JS Fallback while WASM initializes on frame 0
+        const hoverY = 4.6 + Math.sin(this.worldTime * 4.5) * 0.28;
+        this.py = lerp(this.py, Math.max(hoverY, rampSurfaceY + 1.2), clamp(simDt * 6.5, 0, 1));
+        this.vy = 0;
+        this.airborne = true;
+        this.airTime += simDt;
+      } else if (this.airborne && !this.grindingRamp) {
+        this.airTime += simDt;
+        const isGliding = isGlide && this.vy < 0;
+        const grav = isGliding ? 8.4 : 30.5;
+        this.vy -= grav * simDt;
+        if (isGliding) this.vy = Math.max(this.vy, -3.4);
         this.py += this.vy * simDt;
 
         const floorY = Math.max(0, rampSurfaceY);
@@ -3878,9 +3953,10 @@ export class GameEngine {
       return;
     }
 
-    // 12. Throttled HUD Update (~30Hz)
+    // 12. Throttled HUD Update (~13Hz mobile / ~22Hz desktop to prevent DOM layout stutter!)
     this.hudEmitTimer += realDt;
-    if (this.hudEmitTimer >= 0.033) {
+    const hudInterval = this.isMobileDevice ? 0.075 : 0.045;
+    if (this.hudEmitTimer >= hudInterval) {
       this.hudEmitTimer = 0;
       this.emitHudSnapshot();
     }
@@ -4144,28 +4220,39 @@ export class GameEngine {
   private updateCollectiblesAndHazards(simDt: number, stop: RouteStop): void {
     const magnetSq = this.magnetRadius * this.magnetRadius;
 
-    // 1. Coins (spin + magnet pull + escalating coin-streak pentatonic chimes!)
-    for (const c of this.coins) {
-      if (c.collected) continue;
-      const dz = c.z - this.pz;
-      if (dz > 24 || dz < -160) continue;
-
-      c.mesh.rotation.y = this.worldTime * 3.2 + c.phase;
-      c.mesh.position.y = c.y + Math.sin(this.worldTime * 4.5 + c.phase) * 0.15;
-
-      const dx = this.px - c.x;
-      const dy = this.py + 0.9 - c.y;
-      const distSq = dx * dx + dy * dy + dz * dz;
-
-      if (distSq < magnetSq) {
-        const pull = clamp(simDt * 14, 0, 1);
-        c.x = lerp(c.x, this.px, pull);
-        c.y = lerp(c.y, this.py + 0.9, pull);
-        c.z = lerp(c.z, this.pz, pull);
-        c.mesh.position.set(c.x, c.y, c.z);
+    // 1. Coins (Compiled Rust/WASM magnet + pickup pass + mobile distance culling!)
+    const cullFarZ = this.isMobileDevice ? 145 : 210;
+    const coinCount = Math.min(this.coins.length, 512);
+    if (rustPhysics.isReady() && rustPhysics.coinBuf && rustPhysics.coinCollectedOut && coinCount > 0) {
+      const cBuf = rustPhysics.coinBuf;
+      for (let i = 0; i < coinCount; i++) {
+        const c = this.coins[i];
+        const b = i * 4;
+        cBuf[b] = c.x;
+        cBuf[b + 1] = c.y;
+        cBuf[b + 2] = c.z;
+        cBuf[b + 3] = c.collected ? 0 : 1;
       }
-
-      if (distSq < 2.25) {
+      const hitN = rustPhysics.stepCoins(coinCount, simDt, this.px, this.py, this.pz, magnetSq);
+      for (let i = 0; i < coinCount; i++) {
+        const c = this.coins[i];
+        if (c.collected) continue;
+        const b = i * 4;
+        c.x = cBuf[b];
+        c.y = cBuf[b + 1];
+        c.z = cBuf[b + 2];
+        const dz = c.z - this.pz;
+        const vis = dz < 16 && dz > -cullFarZ;
+        c.mesh.visible = vis;
+        if (vis) {
+          c.mesh.position.set(c.x, c.y + Math.sin(this.worldTime * 4.5 + c.phase) * 0.14, c.z);
+          c.mesh.rotation.y = this.worldTime * 3.2 + c.phase;
+        }
+      }
+      for (let k = 0; k < hitN; k++) {
+        const idx = rustPhysics.coinCollectedOut[k];
+        const c = this.coins[idx];
+        if (!c || c.collected) continue;
         c.collected = true;
         c.mesh.visible = false;
         this.coinStreak = Math.min(24, this.coinStreak + 1);
@@ -4175,7 +4262,47 @@ export class GameEngine {
         this.coinCash += 8;
         this.boostMeter = clamp(this.boostMeter + 3, 0, 100);
         audioEngine.playCoin(this.coinStreak);
-        this.spawnBurst(c.x, c.y, c.z, 6, ['#ffd700', '#fff7a8', '#00f5ff'], 6);
+        if (!this.isMobileDevice) {
+          this.spawnBurst(c.x, c.y, c.z, 5, ['#ffd700', '#fff7a8', '#00f5ff'], 6);
+        }
+      }
+    } else {
+      for (const c of this.coins) {
+        if (c.collected) continue;
+        const dz = c.z - this.pz;
+        const vis = dz < 16 && dz > -cullFarZ;
+        c.mesh.visible = vis;
+        if (!vis) continue;
+
+        c.mesh.rotation.y = this.worldTime * 3.2 + c.phase;
+        c.mesh.position.y = c.y + Math.sin(this.worldTime * 4.5 + c.phase) * 0.15;
+
+        const dx = this.px - c.x;
+        const dy = this.py + 0.9 - c.y;
+        const distSq = dx * dx + dy * dy + dz * dz;
+
+        if (distSq < magnetSq) {
+          const pull = clamp(simDt * 14, 0, 1);
+          c.x = lerp(c.x, this.px, pull);
+          c.y = lerp(c.y, this.py + 0.9, pull);
+          c.z = lerp(c.z, this.pz, pull);
+          c.mesh.position.set(c.x, c.y, c.z);
+        }
+
+        if (distSq < 2.25) {
+          c.collected = true;
+          c.mesh.visible = false;
+          this.coinStreak = Math.min(24, this.coinStreak + 1);
+          this.coinStreakTimer = 1.25;
+          this.score += 100 + Math.min(12, this.coinStreak) * 15;
+          this.cash += 8;
+          this.coinCash += 8;
+          this.boostMeter = clamp(this.boostMeter + 3, 0, 100);
+          audioEngine.playCoin(this.coinStreak);
+          if (!this.isMobileDevice) {
+            this.spawnBurst(c.x, c.y, c.z, 5, ['#ffd700', '#fff7a8', '#00f5ff'], 6);
+          }
+        }
       }
     }
 
@@ -4614,29 +4741,45 @@ export class GameEngine {
       }
     }
 
-    // 5. Moving Neon Highway Traffic Vehicles (Weave around, Roof-Vault over, or Explode Board Save!)
-    for (const tv of this.trafficVehicles) {
-      if (tv.blasted) continue;
-      if (tv.hitCooldown > 0) tv.hitCooldown -= simDt;
-
-      // Drive smoothly along its highway lane & wrap cleanly within course bounds
-      tv.z += tv.dir * tv.speed * simDt;
-      if (tv.z > -18) {
-        tv.z = -this.courseLength + 120;
-      } else if (tv.z < -this.courseLength + 45) {
-        tv.z = -95;
+    // 5. Moving Neon Highway Traffic Vehicles (Compiled Rust/WASM Movement + Collision + Distance Culling!)
+    const tvCount = Math.min(this.trafficVehicles.length, 32);
+    if (rustPhysics.isReady() && rustPhysics.trafficBuf && rustPhysics.trafficHitOut && tvCount > 0) {
+      const tBuf = rustPhysics.trafficBuf;
+      for (let i = 0; i < tvCount; i++) {
+        const tv = this.trafficVehicles[i];
+        if (tv.hitCooldown > 0) tv.hitCooldown -= simDt;
+        const b = i * 8;
+        tBuf[b] = tv.x;
+        tBuf[b + 1] = tv.z;
+        tBuf[b + 2] = tv.dir;
+        tBuf[b + 3] = tv.speed;
+        tBuf[b + 4] = tv.width;
+        tBuf[b + 5] = tv.length;
+        tBuf[b + 6] = tv.roofY;
+        tBuf[b + 7] = tv.blasted ? -1 : tv.hitCooldown > 0 ? 0 : 1;
       }
-      tv.mesh.position.set(tv.x, 0, tv.z);
 
-      // Only check collisions within close proximity to player
-      const dz = Math.abs(this.pz - tv.z);
-      const dx = Math.abs(this.px - tv.x);
-      const halfL = tv.length * 0.5 + 0.65;
-      const halfW = tv.width * 0.5 + 0.55;
+      rustPhysics.stepTraffic(tvCount, simDt, this.px, this.py, this.pz, this.courseLength);
 
-      if (tv.hitCooldown <= 0 && dz < halfL && dx < halfW) {
-        // Subway Surfers ROOF VAULT! Jump onto or above a car roof -> stylish upward spring vault!
-        if (this.py >= tv.roofY - 0.55 && this.py <= tv.roofY + 0.85) {
+      for (let i = 0; i < tvCount; i++) {
+        const tv = this.trafficVehicles[i];
+        if (tv.blasted) {
+          tv.mesh.visible = false;
+          continue;
+        }
+        tv.z = tBuf[i * 8 + 1];
+        const dz = tv.z - this.pz;
+        const vis = dz < 22 && dz > -(cullFarZ + 45);
+        tv.mesh.visible = vis;
+        if (vis) tv.mesh.position.set(tv.x, 0, tv.z);
+      }
+
+      const hitIdx = rustPhysics.trafficHitOut[0];
+      const hitType = rustPhysics.trafficHitOut[1];
+      if (hitIdx >= 0 && hitIdx < tvCount) {
+        const tv = this.trafficVehicles[hitIdx];
+        if (hitType === 1) {
+          // Subway Surfers ROOF VAULT!
           tv.hitCooldown = 0.8;
           this.py = Math.max(this.py, tv.roofY + 0.12);
           this.vy = Math.max(this.vy, 11.8);
@@ -4647,32 +4790,65 @@ export class GameEngine {
           this.flameBoost = Math.max(this.flameBoost, 1.35);
           audioEngine.playJump(this.boardActive, true);
           this.spawnShockwave(this.px, tv.roofY + 0.1, this.pz, '#00f5ff', 3.0);
-          this.spawnBurst(this.px, tv.roofY + 0.2, this.pz, 14, ['#00f5ff', '#ffe600', '#ffffff'], 9);
+          this.spawnBurst(this.px, tv.roofY + 0.2, this.pz, 12, ['#00f5ff', '#ffe600', '#ffffff'], 9);
           this.pushCallout('🚗 ROOF VAULT! +220', '🚗', '#00f5ff');
-          continue;
-        }
-
-        // Body collision below roof height
-        if (this.py < tv.roofY - 0.55) {
+        } else if (hitType === 2 || hitType === 3) {
           tv.hitCooldown = 1.6;
-          if (this.continueInvulnTimer > 0) continue;
+          if (this.continueInvulnTimer <= 0) {
+            if (this.boardActive) {
+              tv.blasted = true;
+              tv.mesh.visible = false;
+              this.explodeBoardSave('💥 BOARD EXPLODED! SMASHED TRAFFIC!');
+            } else if (hitType === 2) {
+              this.triggerContinuePrompt('🚗 SMASHED INTO HIGHWAY TRAFFIC!');
+              return;
+            } else {
+              this.handleStumbleOrCatch('🚗 TRAFFIC SIDE-SCRAPE!', '#ff6a00');
+              this.spawnBurst(this.px, 0.9, this.pz, 16, ['#ff6a00', '#ffbe0b', '#ffffff'], 10);
+            }
+          }
+        }
+      }
+    } else {
+      for (const tv of this.trafficVehicles) {
+        if (tv.blasted) continue;
+        if (tv.hitCooldown > 0) tv.hitCooldown -= simDt;
+        tv.z += tv.dir * tv.speed * simDt;
+        if (tv.z > -18) tv.z = -this.courseLength + 120;
+        else if (tv.z < -this.courseLength + 45) tv.z = -95;
+        const dzRel = tv.z - this.pz;
+        tv.mesh.visible = dzRel < 22 && dzRel > -(cullFarZ + 45);
+        if (tv.mesh.visible) tv.mesh.position.set(tv.x, 0, tv.z);
 
-          if (this.boardActive) {
-            // Subway Surfers Exploding Board Save blasts the car clear and lets you keep playing!
-            tv.blasted = true;
-            tv.mesh.visible = false;
-            this.explodeBoardSave('💥 BOARD EXPLODED! SMASHED TRAFFIC!');
+        const dz = Math.abs(this.pz - tv.z);
+        const dx = Math.abs(this.px - tv.x);
+        if (tv.hitCooldown <= 0 && dz < tv.length * 0.5 + 0.65 && dx < tv.width * 0.5 + 0.55) {
+          if (this.py >= tv.roofY - 0.55 && this.py <= tv.roofY + 0.85) {
+            tv.hitCooldown = 0.8;
+            this.py = Math.max(this.py, tv.roofY + 0.12);
+            this.vy = Math.max(this.vy, 11.8);
+            this.airborne = true;
+            this.airTime = 0;
+            this.score += 220;
+            this.boostMeter = clamp(this.boostMeter + 12, 0, 100);
+            audioEngine.playJump(this.boardActive, true);
+            this.pushCallout('🚗 ROOF VAULT! +220', '🚗', '#00f5ff');
             continue;
           }
-
-          if (dx < tv.width * 0.42) {
-            // Direct front/rear crash into moving traffic -> 10s Continue Timer!
-            this.triggerContinuePrompt('🚗 SMASHED INTO HIGHWAY TRAFFIC!');
-            return;
-          } else {
-            // Side-scrape near-hit -> Stumble + Police / Guard Dog / Fire Dragon chase!
-            this.handleStumbleOrCatch('🚗 TRAFFIC SIDE-SCRAPE!', '#ff6a00');
-            this.spawnBurst(this.px, 0.9, this.pz, 22, ['#ff6a00', '#ffbe0b', '#ffffff'], 10);
+          if (this.py < tv.roofY - 0.55 && this.continueInvulnTimer <= 0) {
+            tv.hitCooldown = 1.6;
+            if (this.boardActive) {
+              tv.blasted = true;
+              tv.mesh.visible = false;
+              this.explodeBoardSave('💥 BOARD EXPLODED! SMASHED TRAFFIC!');
+              continue;
+            }
+            if (dx < tv.width * 0.42) {
+              this.triggerContinuePrompt('🚗 SMASHED INTO HIGHWAY TRAFFIC!');
+              return;
+            } else {
+              this.handleStumbleOrCatch('🚗 TRAFFIC SIDE-SCRAPE!', '#ff6a00');
+            }
           }
         }
       }
@@ -4802,6 +4978,56 @@ export class GameEngine {
     let aheadCount = 0;
     let snatchableNearby = false;
 
+    // Batch-integrate all AI rivals inside compiled Rust/WebAssembly for zero-GC mobile speed!
+    const nr = Math.min(this.rivals.length, 8);
+    const useRustRivals = rustPhysics.isReady() && rustPhysics.rivalBuf !== null && nr > 0;
+    if (useRustRivals && rustPhysics.rivalBuf) {
+      const rBuf = rustPhysics.rivalBuf;
+      for (let i = 0; i < nr; i++) {
+        const rv = this.rivals[i];
+        const b = i * 10;
+        rBuf[b] = rv.x;
+        rBuf[b + 1] = rv.y;
+        rBuf[b + 2] = rv.z;
+        rBuf[b + 3] = rv.vy;
+        rBuf[b + 4] = rv.speed;
+        rBuf[b + 5] = rv.targetX;
+        rBuf[b + 6] = rv.laneTimer;
+        rBuf[b + 7] = rv.surgeTimer;
+        rBuf[b + 8] = rv.surgeCooldown;
+        const flags =
+          (rv.remotePlayerId ? 1 : 0) |
+          (rv.hasBag ? 2 : 0) |
+          (rv.snatchFlash > 0 ? 4 : 0) |
+          (rv.slowTimer > 0 ? 8 : 0);
+        rBuf[b + 9] = flags;
+      }
+      rustPhysics.stepRivals(
+        nr,
+        Math.min(this.trafficVehicles.length, 32),
+        simDt,
+        this.pz,
+        this.speed,
+        this.baseCruiseSpeed,
+        stop.difficulty,
+        this.worldTime
+      );
+      for (let i = 0; i < nr; i++) {
+        const rv = this.rivals[i];
+        if (rv.remotePlayerId) continue;
+        const b = i * 10;
+        rv.x = rBuf[b];
+        rv.y = rBuf[b + 1];
+        rv.z = rBuf[b + 2];
+        rv.vy = rBuf[b + 3];
+        rv.speed = rBuf[b + 4];
+        rv.targetX = rBuf[b + 5];
+        rv.laneTimer = rBuf[b + 6];
+        rv.surgeTimer = rBuf[b + 7];
+        rv.surgeCooldown = rBuf[b + 8];
+      }
+    }
+
     for (const r of this.rivals) {
       // ── LIVE MULTIPLAYER HUMAN FRIEND ─────────────────────────────────────
       if (r.remotePlayerId && r.customRig) {
@@ -4841,89 +5067,70 @@ export class GameEngine {
         continue;
       }
 
-      // ── COMPETITIVE AI RIVAL RACER ────────────────────────────────────────
-      const relZ = r.z - this.pz; // negative = rival is ahead of player, positive = rival is behind
-      // Competitive base pace matching player + difficulty scaling + per-rival racer personality!
-      const diffFactor = 1.05 + stop.difficulty * 0.03 + r.id * 0.026;
-      let targetSpeed = Math.max(this.baseCruiseSpeed * diffFactor, this.speed * (0.96 + r.id * 0.025));
+      // ── FRIENDLY BALANCED AI RIVAL RACER (Less Competitive!) ──────────────
+      if (r.snatchFlash > 0) r.snatchFlash = Math.max(0, r.snatchFlash - simDt);
+      if (r.slowTimer > 0) r.slowTimer = Math.max(0, r.slowTimer - simDt);
 
-      // Periodic AI Nitro Surge bursts so rivals actually battle & overtake you down the highway!
-      if (r.surgeTimer > 0) {
-        r.surgeTimer -= simDt;
-        targetSpeed += 14 + stop.difficulty * 1.4;
-        if (Math.random() < simDt * 14) {
-          this.spawnParticle(
-            r.x + (Math.random() - 0.5) * 0.4,
-            r.y + 0.9,
-            r.z + 0.6,
-            (Math.random() - 0.5) * 1.5,
-            0.8,
-            4.5,
-            0.28,
-            0.55,
-            0,
-            r.id === 2 ? '#ff006e' : '#00f5ff'
-          );
+      if (!useRustRivals) {
+        const relZ = r.z - this.pz;
+        const diffFactor = 0.90 + stop.difficulty * 0.015 + r.id * 0.014;
+        let targetSpeed = this.baseCruiseSpeed * diffFactor;
+
+        if (r.surgeTimer > 0) {
+          r.surgeTimer -= simDt;
+          targetSpeed += 4.5 + stop.difficulty * 0.4;
+        } else {
+          r.surgeCooldown -= simDt;
+          if (r.surgeCooldown <= 0) {
+            r.surgeTimer = 1.05;
+            r.surgeCooldown = 7.2 + ((r.id * 1.37 + Math.abs(Math.sin(this.worldTime))) % 3.2);
+          }
         }
-      } else {
-        r.surgeCooldown -= simDt;
-        if (r.surgeCooldown <= 0) {
-          r.surgeTimer = 1.6 + (r.id % 2) * 0.55;
-          r.surgeCooldown = 3.6 + ((r.id * 1.13 + Math.abs(Math.sin(this.worldTime))) % 2.4);
+
+        if (relZ > 30) {
+          targetSpeed = Math.max(targetSpeed, this.speed * 1.03);
+        } else if (relZ < -12) {
+          targetSpeed = Math.min(targetSpeed, Math.max(this.baseCruiseSpeed * 0.90, this.speed * 0.85));
+        } else if (Math.abs(relZ) < 10 && r.hasBag) {
+          targetSpeed = lerp(targetSpeed, this.speed * 0.94, 0.35);
         }
-      }
 
-      // Dynamic Wheel-to-Wheel Pack Rubber-Banding:
-      // Keeps races genuinely tight and thrilling without ever being unfairly unwinnable!
-      if (relZ > 8) {
-        // Trailing behind player -> aggressive slipstream draft & turbo surge to close right back up!
-        const catchupMult = 1.15 + Math.min(0.28, (relZ - 8) * 0.009);
-        targetSpeed = Math.max(targetSpeed, this.speed * catchupMult);
-      } else if (relZ < -30) {
-        // Far ahead of player -> ease gently so player can battle back with ramps, boards & tricks!
-        targetSpeed = Math.min(targetSpeed, Math.max(this.baseCruiseSpeed * 1.0, this.speed * 0.88));
-      } else if (relZ < -14) {
-        // Challenging lead right ahead of player -> stay fiercely competitive in sight!
-        targetSpeed = Math.min(targetSpeed, Math.max(this.baseCruiseSpeed * 1.08, this.speed * 0.96));
-      } else if (Math.abs(relZ) < 10 && r.hasBag) {
-        // Neck-and-neck wheel-to-wheel battle right beside the player!
-        targetSpeed = lerp(targetSpeed, this.speed * (1.01 + r.id * 0.015), 0.42);
-      }
+        if (r.snatchFlash > 0) targetSpeed *= 0.82;
+        if (r.slowTimer > 0) targetSpeed *= 0.56;
 
-      if (r.snatchFlash > 0) {
-        r.snatchFlash -= simDt;
-        targetSpeed *= 0.82;
-      }
-      if (r.slowTimer > 0) {
-        r.slowTimer -= simDt;
-        targetSpeed *= 0.56;
-      }
+        r.speed = lerp(r.speed, targetSpeed, clamp(simDt * 3.4, 0, 1));
+        r.z -= r.speed * simDt;
 
-      r.speed = lerp(r.speed, targetSpeed, clamp(simDt * 4.4, 0, 1));
-      r.z -= r.speed * simDt;
-
-      // Smart Lane Carving + Moving Traffic Avoidance AI
-      r.laneTimer -= simDt;
-      const lanes = [-4.2, 0, 4.2];
-      // Swerve cleanly out of any lane with an approaching traffic vehicle ahead!
-      const blockedByTraffic = this.trafficVehicles.some(
-        (tv) => !tv.blasted && Math.abs(tv.x - r.targetX) < 1.8 && r.z - tv.z > -3 && r.z - tv.z < 36
-      );
-      if (blockedByTraffic || r.laneTimer <= 0) {
-        r.laneTimer = blockedByTraffic
-          ? 0.65
-          : 1.2 + ((r.id * 0.73 + Math.abs(Math.sin(this.worldTime))) % 1.6);
-        const safeLanes = lanes.filter(
-          (lx) =>
-            !this.trafficVehicles.some(
-              (tv) => !tv.blasted && Math.abs(tv.x - lx) < 1.8 && r.z - tv.z > -3 && r.z - tv.z < 36
-            )
+        r.laneTimer -= simDt;
+        const lanes = [-4.2, 0, 4.2];
+        const blockedByTraffic = this.trafficVehicles.some(
+          (tv) => !tv.blasted && Math.abs(tv.x - r.targetX) < 1.8 && r.z - tv.z > -3 && r.z - tv.z < 34
         );
-        const pool = safeLanes.length > 0 ? safeLanes : lanes;
-        r.targetX =
-          pool[Math.floor((Math.sin(this.worldTime * 2.1 + r.id * 3.7) * 0.5 + 0.5) * pool.length) % pool.length];
+        if (blockedByTraffic || r.laneTimer <= 0) {
+          r.laneTimer = blockedByTraffic
+            ? 0.75
+            : 1.5 + ((r.id * 0.73 + Math.abs(Math.sin(this.worldTime))) % 1.8);
+          const safeLanes = lanes.filter(
+            (lx) =>
+              !this.trafficVehicles.some(
+                (tv) => !tv.blasted && Math.abs(tv.x - lx) < 1.8 && r.z - tv.z > -3 && r.z - tv.z < 34
+              )
+          );
+          const pool = safeLanes.length > 0 ? safeLanes : lanes;
+          r.targetX =
+            pool[Math.floor((Math.sin(this.worldTime * 2.1 + r.id * 3.7) * 0.5 + 0.5) * pool.length) % pool.length];
+        }
+        r.x = lerp(r.x, r.targetX, clamp(simDt * 4.2, 0, 1));
+
+        if (r.y > 0 || r.vy > 0) {
+          r.vy -= 28 * simDt;
+          r.y += r.vy * simDt;
+          if (r.y < 0) {
+            r.y = 0;
+            r.vy = 0;
+          }
+        }
       }
-      r.x = lerp(r.x, r.targetX, clamp(simDt * 5.2, 0, 1));
 
       // AI Rival grabs Track Item Pickups in their lane!
       if (!r.heldItem) {
@@ -4972,22 +5179,14 @@ export class GameEngine {
         }
       }
 
-      // Launch & boost cleanly over kicker, mega, and huge_boost highway ramps!
+      // Launch cleanly over kicker, mega, and huge_boost highway ramps!
       for (const ramp of this.ramps) {
         if ((ramp.type === 'kicker' || ramp.type === 'mega' || ramp.type === 'huge_boost') && r.y <= 0.05) {
           if (Math.abs(r.z - ramp.z) < 2.8 && Math.abs(r.x - ramp.x) < ramp.width * 0.58) {
-            r.vy = ramp.type === 'huge_boost' ? 19 : ramp.type === 'mega' ? 16 : 11;
-            r.speed += ramp.type === 'huge_boost' ? 12 : 6;
+            r.vy = ramp.type === 'huge_boost' ? 16 : ramp.type === 'mega' ? 13 : 10;
+            r.speed += ramp.type === 'huge_boost' ? 4 : 2;
             break;
           }
-        }
-      }
-      if (r.y > 0 || r.vy > 0) {
-        r.vy -= 28 * simDt;
-        r.y += r.vy * simDt;
-        if (r.y < 0) {
-          r.y = 0;
-          r.vy = 0;
         }
       }
 

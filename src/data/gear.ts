@@ -541,11 +541,11 @@ export const SHADES: ShadeItem[] = [
 export const JACKETS: JacketItem[] = [
   {
     id: 'flame_moto',
-    name: 'Classic Black Leather Jacket',
+    name: 'All-White Tailored Suit',
     style: 'moto',
-    primaryColor: '#151519',
-    secondaryColor: '#1c1c22',
-    trimGlow: '#323640',
+    primaryColor: '#f5f7fb',
+    secondaryColor: '#e2e8f0',
+    trimGlow: '#cbd5e1',
     price: 0,
   },
   {

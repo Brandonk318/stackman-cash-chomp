@@ -631,11 +631,6 @@ function attachJacketToTorso(
     roughness: isPlainLeather ? 0.52 : 0.38,
     metalness: isPlainLeather ? 0.18 : 0.28,
   });
-  const zipperMat = new THREE.MeshStandardMaterial({
-    color: 0x6b7280,
-    roughness: 0.3,
-    metalness: 0.85,
-  });
   const trimMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(jacket.trimGlow),
   });
@@ -668,29 +663,47 @@ function attachJacketToTorso(
   torso.add(shell);
 
   if (isPlainLeather) {
-    // ── PLAIN REGULAR BLACK LEATHER JACKET — ZERO DESIGNS, ZERO STRIPES, ZERO LOGOS ──
-    // Clean metallic front zipper line (-Z is front of torso; front plane is at z = -0.1425)
-    const frontZip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.54, 0.016), zipperMat);
-    frontZip.position.set(0, -0.03, -0.144);
-    torso.add(frontZip);
+    // ── CRISP ALL-WHITE TAILORED SUIT JACKET — ZERO DESIGNS, ZERO STRIPES, ZERO LOGOS ──
+    const buttonMat = new THREE.MeshStandardMaterial({
+      color: 0xd1d8e4,
+      roughness: 0.25,
+      metalness: 0.72,
+    });
+    const seamMat = new THREE.MeshStandardMaterial({
+      color: 0xdce3ee,
+      roughness: 0.55,
+      metalness: 0.08,
+    });
 
-    // Classic folded plain black leather collar lapels framing a subtle V-neck at top front
+    // Subtle tailored front suit closure line + two crisp pearl-silver suit buttons
+    const frontSeam = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.44, 0.012), seamMat);
+    frontSeam.position.set(0, -0.07, -0.144);
+    torso.add(frontSeam);
+
+    for (const by of [-0.02, -0.14]) {
+      const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.014, 10), buttonMat);
+      btn.rotation.x = Math.PI / 2;
+      btn.position.set(0.032, by, -0.146);
+      torso.add(btn);
+    }
+
+    // Crisp notched white suit lapels framing a clean white dress shirt V-neck
     for (const s of [-1, 1]) {
-      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.22, 0.022), primaryMat);
-      lapel.position.set(s * 0.095, 0.22, -0.146);
+      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.24, 0.020), primaryMat);
+      lapel.position.set(s * 0.095, 0.20, -0.146);
       lapel.rotation.z = s * 0.30;
       torso.add(lapel);
     }
 
-    // Subtle plain black leather bottom waist hem
+    // Crisp tailored suit hem
     const hem = new THREE.Mesh(
-      createPegmanTorsoGeometry(0.62, 0.61, 0.055, 0.242, 0.016, 0.01, 0.01),
-      secondaryMat
+      createPegmanTorsoGeometry(0.62, 0.61, 0.052, 0.240, 0.014, 0.01, 0.01),
+      primaryMat
     );
     hem.position.y = -0.305;
     torso.add(hem);
 
-    // Full plain black leather flat-3D Pegman sleeves (flush with the straight Pegman arm silhouette!)
+    // Full crisp all-white tailored suit sleeves (flush with exact flat-3D Pegman arm silhouette!)
     const upperSleeveGeo = createPegmanArmSlabGeometry(0.165, 0.31, 0.185, true, false, 0.02);
     const lowerSleeveGeo = createPegmanArmSlabGeometry(0.158, 0.23, 0.178, false, false, 0.018);
 
@@ -1533,38 +1546,38 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
     roughness: gear.body.roughness,
   });
 
-  // Classic Indigo Blue Denim Jeans material
+  // Crisp All-White Tailored Suit Trousers + White Dress Belt + Silver Buckle
   const jeansMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#244c84'),
-    roughness: 0.84,
-    metalness: 0.03,
+    color: new THREE.Color('#f2f5fa'),
+    roughness: 0.56,
+    metalness: 0.05,
   });
   const jeansCuffMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#1c3c6b'),
-    roughness: 0.86,
-    metalness: 0.03,
+    color: new THREE.Color('#e4eaf3'),
+    roughness: 0.58,
+    metalness: 0.05,
   });
   const beltLeatherMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#171311'),
-    roughness: 0.55,
-    metalness: 0.14,
+    color: new THREE.Color('#f8fafc'),
+    roughness: 0.36,
+    metalness: 0.12,
   });
   const beltBuckleMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#b8bcc6'),
-    roughness: 0.28,
-    metalness: 0.85,
+    color: new THREE.Color('#cbd5e1'),
+    roughness: 0.22,
+    metalness: 0.88,
   });
 
-  // Classic Sturdy Dark Leather Boots + Rugged Dark Rubber Sole (matching Pegman's straight blocky foot silhouette!)
+  // Crisp All-White Leather Dress Boots/Shoes matching the All-White Suit!
   const bootLeatherMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#231812'),
-    roughness: 0.54,
+    color: new THREE.Color('#eef2f8'),
+    roughness: 0.34,
     metalness: 0.14,
   });
   const bootSoleMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#0c0c0f'),
-    roughness: 0.88,
-    metalness: 0.05,
+    color: new THREE.Color('#cfd8e5'),
+    roughness: 0.65,
+    metalness: 0.08,
   });
 
   const pelvis = new THREE.Group();
