@@ -7,12 +7,16 @@ import { resolveEquippedGear, TRAFFIC_SIGN_BOARDS, type ResolvedGear } from '../
 import { gameStore, MAX_SURFBOARD_STOCK } from '../data/store';
 import { findExactTrick, getTrickByShortcut, hasLongerPrefix } from '../data/tricks';
 import type {
+  ChaserType,
   EquippedGear,
+  HeldTrackItem,
   HudSnapshot,
   ReplayFrame,
   RouteStop,
   RunResult,
   SavedReplay,
+  SpecialBoardType,
+  TrackItemType,
   TrickAnimType,
   TrickDefinition,
   TrickDir,
@@ -30,20 +34,33 @@ import {
 import { LivingWorld } from './livingWorld';
 import {
   createBarrierMesh,
+  createBoardBadgeSprite,
   createBoardPickupMesh,
+  createChaserRig,
   createCoinMesh,
   createDroneMesh,
+  createDroppedHazardMesh,
   createFinishArchMesh,
   createGantryMesh,
   createLandmarkScenery,
   createLootCrateMesh,
   createPegmanRig,
+  createPlayerNameTagSprite,
   createRabidFanRig,
   createRampMesh,
   createRivalPegmanRig,
+  createThrownProjectileMesh,
+  createTrackItemPickupMesh,
+  type ChaserRig,
   type PegmanRig,
   type RabidFanRig,
 } from './meshes';
+import {
+  multiplayerManager,
+  type MultiplayerMember,
+  type RemoteItemActionPacket,
+  type RemoteRacerPacket,
+} from './MultiplayerManager';
 import { ReplayPlayer, ReplayRecorder, type ReplayCameraMode } from './ReplaySystem';
 import { createRoadTexture } from './signTextures';
 
@@ -53,7 +70,17 @@ export interface GameEngineCallbacks {
 }
 
 type RampType = 'kicker' | 'mega' | 'grind' | 'boost' | 'huge_boost';
-type AnimName = TrickAnimType | 'run' | 'surf' | 'crouch' | 'board_deploy' | 'win_dance' | 'bail';
+type AnimName =
+  | TrickAnimType
+  | 'run'
+  | 'surf'
+  | 'crouch'
+  | 'roll'
+  | 'slide_front'
+  | 'slide_back'
+  | 'board_deploy'
+  | 'win_dance'
+  | 'bail';
 
 interface SkyRingData {
   mesh: THREE.Mesh;
@@ -133,6 +160,8 @@ interface BoardPickupItem {
   mesh: THREE.Group;
   phase: number;
   neonGlow: string;
+  boardCount: number; // 1..9 boards earned!
+  specialType: SpecialBoardType;
 }
 
 interface RabidFanItem {
@@ -164,6 +193,39 @@ interface DroneItem {
   mesh: THREE.Group;
 }
 
+interface TrackItemPickup {
+  x: number;
+  y: number;
+  z: number;
+  lane: -1 | 0 | 1;
+  type: TrackItemType;
+  collected: boolean;
+  phase: number;
+  mesh: THREE.Group;
+}
+
+interface ActiveProjectile {
+  ownerId: string;
+  type: 'shock_sign';
+  lane: -1 | 0 | 1;
+  x: number;
+  z: number;
+  speed: number;
+  life: number;
+  mesh: THREE.Group;
+}
+
+interface DroppedHazard {
+  ownerId: string;
+  type: 'traffic_cone' | 'oil_slick';
+  lane: -1 | 0 | 1;
+  x: number;
+  z: number;
+  life: number;
+  triggered: boolean;
+  mesh: THREE.Group;
+}
+
 interface RivalState {
   id: number;
   x: number;
@@ -176,7 +238,31 @@ interface RivalState {
   laneTimer: number;
   hasBag: boolean;
   snatchFlash: number;
+  heldItem: TrackItemType | null;
+  itemCooldown: number;
+  slowTimer: number;
+  remotePlayerId?: string;
+  remoteName?: string;
+  remotePacket?: RemoteRacerPacket;
+  customRig?: PegmanRig;
   rig: ReturnType<typeof createRivalPegmanRig>;
+}
+
+function getLaneFromX(x: number): -1 | 0 | 1 {
+  if (x < -2.1) return -1;
+  if (x > 2.1) return 1;
+  return 0;
+}
+
+function getTrackItemMeta(type: TrackItemType): HeldTrackItem {
+  switch (type) {
+    case 'shock_sign':
+      return { type, name: 'SHOCK SIGN', emoji: '⚡', action: 'THROW' };
+    case 'traffic_cone':
+      return { type, name: 'CONE TRAP', emoji: '🚧', action: 'DROP' };
+    case 'oil_slick':
+      return { type, name: 'OIL SLICK', emoji: '🛢️', action: 'DROP' };
+  }
 }
 
 interface ParticleData {
@@ -419,6 +505,9 @@ export class GameEngine {
   private coins: CoinItem[] = [];
   private loots: LootItem[] = [];
   private boardPickups: BoardPickupItem[] = [];
+  private trackItems: TrackItemPickup[] = [];
+  private projectiles: ActiveProjectile[] = [];
+  private droppedHazards: DroppedHazard[] = [];
   private rabidFans: RabidFanItem[] = [];
   private barriers: BarrierItem[] = [];
   private drones: DroneItem[] = [];
@@ -426,6 +515,12 @@ export class GameEngine {
   private lampPool: StreetLampPair[] = [];
   private checkpointZs: number[] = [];
   private checkpointNames: string[] = [];
+
+  // Live Shared-Link Multiplayer State
+  private mpRemoteMembers: MultiplayerMember[] = [];
+  private mpSendTimer = 0;
+  private mpUnsubState: (() => void) | null = null;
+  private mpUnsubItem: (() => void) | null = null;
 
   // Pooled 3D Particles + Shockwaves + Lightning Tether
   private particleMesh: THREE.InstancedMesh | null = null;
@@ -495,6 +590,20 @@ export class GameEngine {
   private boardTimeLeft = 0;
   private boardMaxTime = 9.0;
   private boardShieldReady = false;
+  private specialBoardType: SpecialBoardType = 'normal';
+  private heldItem: HeldTrackItem | null = null;
+  private duckSlideTimer = 0;
+  private duckSlideAnim: 'roll' | 'slide_front' | 'slide_back' = 'roll';
+  private slideToggle = false;
+  private slideSparkTimer = 0;
+  private chaserRig: ChaserRig | null = null;
+  private chaserActive: ChaserType | null = null;
+  private chaserZOffset = 10;
+  private stumbleWindowLeft = 0;
+  private stumbleGraceTimer = 0;
+  private continueSecondsLeft = 10;
+  private continueReason = '';
+  private continueInvulnTimer = 0;
   private lastSpaceTapMs = 0;
   private footstepSparkTimer = 0;
   private rabidFanAlert: string | null = null;
@@ -605,7 +714,12 @@ export class GameEngine {
   // Public API
   // ==========================================================================
 
-  public startRun(stop: RouteStop, equipped: EquippedGear, bloomEnabled?: boolean): void {
+  public startRun(
+    stop: RouteStop,
+    equipped: EquippedGear,
+    bloomEnabled?: boolean,
+    remoteMembers?: MultiplayerMember[]
+  ): void {
     if (this.disposed) return;
     if (typeof bloomEnabled === 'boolean') {
       this.bloomEnabled = bloomEnabled;
@@ -617,11 +731,29 @@ export class GameEngine {
     this.currentStop = stop;
     this.equippedGear = { ...equipped };
     this.resolvedGear = resolveEquippedGear(equipped);
+    const localId = multiplayerManager.getLocalPlayerId();
+    this.mpRemoteMembers = (remoteMembers ?? []).filter((m) => m.playerId !== localId).slice(0, 3);
+    this.mpSendTimer = 0;
 
     this.applyBoardStats(this.resolvedGear);
     this.buildWorld(stop, this.resolvedGear, false);
     this.resetRunState(stop);
     this.recorder.start(stop.id, stop.name, equipped);
+
+    // Subscribe to live shared-link multiplayer racer positions & same-lane item actions!
+    this.mpUnsubState?.();
+    this.mpUnsubItem?.();
+    this.mpUnsubState = multiplayerManager.onRemoteRacerPacket((packet: RemoteRacerPacket) => {
+      const rival = this.rivals.find((r) => r.remotePlayerId === packet.playerId);
+      if (rival) {
+        rival.remotePacket = packet;
+      }
+    });
+    this.mpUnsubItem = multiplayerManager.onRemoteItemAction((packet: RemoteItemActionPacket) => {
+      if (this.activeMode !== 'run' || !this.worldGroup) return;
+      const laneX = this.laneXs[packet.lane + 1] ?? packet.x;
+      this.spawnItemAction(`mp_${packet.playerId}`, packet.itemType, packet.lane, laneX, packet.z, 68);
+    });
 
     this.bindKeyboard();
     audioEngine.unlock();
@@ -791,6 +923,275 @@ export class GameEngine {
     this.emitHudSnapshot();
   }
 
+  public triggerDuckOrSlide(preferBack?: boolean): void {
+    if (this.activeMode !== 'run' || this.paused) return;
+    if (this.phase !== 'racing' && this.phase !== 'snatch_zone') return;
+    if (this.airborne || this.grindingRamp || this.activeWallRun || this.bailTimer > 0) return;
+
+    if (this.boardActive) {
+      // On Traffic-Sign Surfboard -> Alternate or steer FRONT-DOWN / BACK-DOWN low power-slide!
+      const useBack = typeof preferBack === 'boolean' ? preferBack : this.slideToggle;
+      this.slideToggle = !useBack;
+      this.duckSlideAnim = useBack ? 'slide_back' : 'slide_front';
+      this.duckSlideTimer = 0.68;
+      this.activeTrick = null;
+      this.activeAnim = this.duckSlideAnim;
+      this.animTimer = 0;
+      this.animDuration = 0.68;
+      this.crouchCharge = 1.0;
+      const glow = this.resolvedGear?.board.neonGlow || '#00f5ff';
+      this.spawnBurst(this.px, 0.14, this.pz + 0.35, 14, [glow, '#ffe600', '#ffffff'], 9);
+      audioEngine.playJump(true, false);
+    } else {
+      // On Foot -> Tight athletic forward 360° tuck-and-roll under obstacles!
+      this.duckSlideAnim = 'roll';
+      this.duckSlideTimer = 0.62;
+      this.activeTrick = null;
+      this.activeAnim = 'roll';
+      this.animTimer = 0;
+      this.animDuration = 0.62;
+      this.crouchCharge = 1.0;
+      this.speed = Math.min(this.maxBoostSpeed, this.speed + 3.5);
+      this.spawnBurst(this.px, 0.2, this.pz + 0.25, 10, ['#ffbe0b', '#00f5ff', '#ffffff'], 7);
+    }
+  }
+
+  public triggerUseItem(): boolean {
+    if (this.activeMode !== 'run' || this.paused) return false;
+    if (this.phase !== 'racing' && this.phase !== 'snatch_zone') return false;
+    if (!this.heldItem) return false;
+
+    const item = this.heldItem;
+    this.heldItem = null;
+    const lane = this.onSidetrackSide !== 0 ? this.onSidetrackSide : this.currentLane;
+    const laneX = this.onSidetrackSide !== 0 ? this.onSidetrackSide * 12.8 : this.laneXs[lane + 1];
+
+    this.spawnItemAction('player', item.type, lane, laneX, this.pz, this.speed);
+
+    // Sync live in shared-link multiplayer rooms so friends see the exact same-lane throw or drop!
+    if (multiplayerManager.isActiveSession()) {
+      multiplayerManager.sendItemAction({
+        playerId: multiplayerManager.getLocalPlayerId(),
+        itemType: item.type,
+        lane,
+        x: laneX,
+        z: this.pz,
+      });
+    }
+
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  private spawnItemAction(
+    ownerId: string,
+    itemType: TrackItemType,
+    lane: -1 | 0 | 1,
+    laneX: number,
+    originZ: number,
+    ownerSpeed: number
+  ): void {
+    if (!this.worldGroup) return;
+
+    if (itemType === 'shock_sign') {
+      // Throw spinning Shock-Sign straight forward down the EXACT SAME LANE!
+      const mesh = createThrownProjectileMesh();
+      const startZ = originZ - 2.4;
+      mesh.position.set(laneX, 0.95, startZ);
+      this.worldGroup.add(mesh);
+      this.projectiles.push({
+        ownerId,
+        type: 'shock_sign',
+        lane,
+        x: laneX,
+        z: startZ,
+        speed: Math.max(ownerSpeed + 46, 98),
+        life: 3.4,
+        mesh,
+      });
+      this.spawnBurst(laneX, 1.0, startZ, 12, ['#00f5ff', '#ffe600', '#ffffff'], 9);
+      if (ownerId === 'player') {
+        audioEngine.playLootSnatch();
+        this.pushCallout('⚡ THREW SHOCK SIGN DOWN LANE!', '⚡', '#00f5ff');
+      }
+    } else {
+      // Drop Traffic Cone Trap or Oil Slick behind racer in the EXACT SAME LANE!
+      const mesh = createDroppedHazardMesh(itemType);
+      const dropZ = originZ + 3.4;
+      mesh.position.set(laneX, 0, dropZ);
+      this.worldGroup.add(mesh);
+      this.droppedHazards.push({
+        ownerId,
+        type: itemType,
+        lane,
+        x: laneX,
+        z: dropZ,
+        life: 16.0,
+        triggered: false,
+        mesh,
+      });
+      this.spawnBurst(
+        laneX,
+        0.35,
+        dropZ,
+        12,
+        itemType === 'traffic_cone' ? ['#ff6b00', '#ffffff'] : ['#d946ef', '#39ff14'],
+        8
+      );
+      if (ownerId === 'player') {
+        audioEngine.playUiClick();
+        this.pushCallout(
+          itemType === 'traffic_cone' ? '🚧 DROPPED CONE TRAP BEHIND!' : '🛢️ DROPPED OIL SLICK BEHIND!',
+          itemType === 'traffic_cone' ? '🚧' : '🛢️',
+          itemType === 'traffic_cone' ? '#ff6b00' : '#d946ef'
+        );
+      }
+    }
+  }
+
+  public acceptContinue(): void {
+    if (this.activeMode !== 'run' || this.phase !== 'continue_prompt') return;
+    // Hook ready for Ad / Pay integration later — resumes cleanly right where you crashed!
+    this.phase = this.inSnatchZone ? 'snatch_zone' : 'racing';
+    this.continueSecondsLeft = 10;
+    this.continueReason = '';
+    this.continueInvulnTimer = 2.6;
+    this.stumbleWindowLeft = 0;
+    this.stumbleGraceTimer = 0.8;
+    this.bailTimer = 0;
+    this.activeAnim = this.getDefaultGroundAnim();
+    this.clearChaser();
+    this.speed = Math.max(this.baseCruiseSpeed * 0.9, this.speed);
+    this.boostBurstTimer = Math.max(this.boostBurstTimer, 1.0);
+    audioEngine.playBoardDeploy();
+    this.spawnShockwave(this.px, this.py + 0.4, this.pz, '#39ff14', 4.6);
+    this.pushCallout('🔥 CONTINUED! GO GO GO!', '🔥', '#39ff14');
+    this.emitHudSnapshot();
+  }
+
+  public declineContinue(): void {
+    if (this.activeMode !== 'run' || this.phase !== 'continue_prompt') return;
+    this.finishRunEarly();
+  }
+
+  private triggerContinuePrompt(reason: string): void {
+    if (this.phase !== 'racing' && this.phase !== 'snatch_zone') return;
+    this.phase = 'continue_prompt';
+    this.continueSecondsLeft = 10.0;
+    this.continueReason = reason;
+    this.speed = 0;
+    this.activeAnim = 'bail';
+    this.bailTimer = 1.0;
+    this.camShake = 0.45;
+    audioEngine.playCrash();
+    this.spawnBurst(this.px, this.py + 0.8, this.pz, 28, ['#ff006e', '#ffbe0b', '#ffffff'], 12);
+    this.emitHudSnapshot();
+  }
+
+  private finishRunEarly(): void {
+    if (this.runCompleteFired || !this.currentStop) return;
+    this.phase = 'finished';
+    this.runCompleteFired = true;
+    this.clearChaser();
+    const stop = this.currentStop;
+    const savedReplay: SavedReplay = this.recorder.finalize(Math.round(this.score), 4);
+    const cashEarned = Math.max(0, Math.round(this.cash));
+    this.callbacks.onRunComplete({
+      stop,
+      place: 4,
+      totalRacers: 4,
+      timeSeconds: Math.max(0.1, Number(this.elapsed.toFixed(2))),
+      score: Math.round(this.score),
+      cashEarned,
+      tricksLanded: this.tricksLanded,
+      bestCombo: this.bestCombo,
+      lootSnatched: this.snatchLootCount,
+      rivalsSnatched: this.rivalsSnatched,
+      relicSnatched: this.relicSnatched,
+      rank: 'C',
+      stars: 1,
+      replay: savedReplay,
+    });
+  }
+
+  private spawnChaser(): void {
+    if (!this.worldGroup) return;
+    this.clearChaser();
+    const pool: ChaserType[] = ['police', 'dog', 'dragon'];
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    const rig = createChaserRig(picked);
+    rig.group.position.set(this.px, 0, this.pz + 8.5);
+    this.worldGroup.add(rig.group);
+    this.chaserRig = rig;
+    this.chaserActive = picked;
+    this.chaserZOffset = 8.5;
+  }
+
+  private clearChaser(): void {
+    if (this.chaserRig && this.worldGroup) {
+      this.worldGroup.remove(this.chaserRig.group);
+    }
+    this.chaserRig = null;
+    this.chaserActive = null;
+  }
+
+  private handleStumbleOrCatch(reason: string, color: string): void {
+    if (this.continueInvulnTimer > 0) return;
+
+    // Board Shield absorbs one hit cleanly without stumbling!
+    if (this.boardActive && this.boardShieldReady) {
+      this.boardShieldReady = false;
+      this.camShake = Math.max(this.camShake, 0.2);
+      const glow = this.resolvedGear?.board.neonGlow || '#00f5ff';
+      audioEngine.playBoardShieldBreak();
+      this.spawnShockwave(this.px, this.py + 0.5, this.pz, glow, 4.2);
+      this.spawnBurst(this.px, this.py + 0.6, this.pz, 20, [glow, '#ffffff', '#ffd700'], 11);
+      this.pushCallout('🛡️ BOARD SHIELD SAVED YOU!', '🛡️', glow);
+      this.emitHudSnapshot();
+      return;
+    }
+
+    if (this.stumbleGraceTimer > 0) return;
+
+    // Two stumbles within 6 seconds -> Pursuer catches you & triggers 10s Continue Timer!
+    if (this.stumbleWindowLeft > 0) {
+      const chaserLabel =
+        this.chaserActive === 'police'
+          ? '🚓 BUSTED BY POLICE!'
+          : this.chaserActive === 'dog'
+            ? '🐕 CAUGHT BY GUARD DOG!'
+            : this.chaserActive === 'dragon'
+              ? '🐉 SCORCHED BY FIRE DRAGON!'
+              : '2 STUMBLES IN 6 SECONDS!';
+      this.triggerContinuePrompt(`${chaserLabel} (2 STUMBLES IN 6s)`);
+      return;
+    }
+
+    // 1st stumble (Near-Hit!) -> 6-second danger window + Police / Dog / Fire Dragon chase!
+    this.stumbleWindowLeft = 6.0;
+    this.stumbleGraceTimer = 0.65;
+    this.speed = Math.max(24, this.speed * 0.72);
+    this.bailTimer = 0.48;
+    this.activeTrick = null;
+    this.activeAnim = 'bail';
+    this.animTimer = 0;
+    this.animDuration = 0.48;
+    this.camShake = Math.max(this.camShake, 0.32);
+    this.comboCount = 0;
+    this.comboPoints = 0;
+    this.comboBuffer = [];
+    this.spawnChaser();
+    audioEngine.playCrash();
+    const chaseTag =
+      this.chaserActive === 'police'
+        ? '🚓 POLICE CHASE!'
+        : this.chaserActive === 'dog'
+          ? '🐕 GUARD DOG CHASE!'
+          : '🐉 FIRE DRAGON CHASE!';
+    this.pushCallout(`${reason} ${chaseTag} DON'T STUMBLE!`, '🚨', color);
+    this.emitHudSnapshot();
+  }
+
   public triggerTrickDir(dir: TrickDir): void {
     if (this.activeMode !== 'run' || this.paused) return;
     if (this.phase !== 'racing' && this.phase !== 'snatch_zone') return;
@@ -936,6 +1337,10 @@ export class GameEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.mpUnsubState?.();
+    this.mpUnsubState = null;
+    this.mpUnsubItem?.();
+    this.mpUnsubItem = null;
     this.unbindKeyboard();
     this.keys.clear();
     this.externalSteer = 0;
@@ -1123,13 +1528,11 @@ export class GameEngine {
         this.triggerJump();
       }
     } else {
-      // Swipe DOWN: Duck / Crouch-boost on ground, Backflip/Dance in mid-air!
+      // Swipe DOWN: Forward Tuck-and-Roll on foot, Front/Back Low Slide on Surfboard, Backflip in air!
       if (this.airborne) {
         this.triggerTrickDir('D');
       } else {
-        this.swipeCrouchTimer = 0.55;
-        this.crouchCharge = 1.0;
-        this.activeAnim = 'crouch';
+        this.triggerDuckOrSlide();
       }
     }
 
@@ -1213,8 +1616,19 @@ export class GameEngine {
       return;
     }
 
+    if (code === 'KeyX' || code === 'KeyG') {
+      this.triggerUseItem();
+      return;
+    }
+
     if (code === 'ShiftLeft' || code === 'ShiftRight') {
-      this.triggerSnatch();
+      if (this.nearbyRivalSnatchable) {
+        this.triggerSnatch();
+      } else if (this.heldItem) {
+        this.triggerUseItem();
+      } else {
+        this.triggerSnatch();
+      }
       return;
     }
 
@@ -1250,6 +1664,13 @@ export class GameEngine {
         this.triggerTrickDir('R');
         return;
       }
+    } else if (
+      (this.phase === 'racing' || this.phase === 'snatch_zone') &&
+      (code === 'ArrowDown' || code === 'KeyS')
+    ) {
+      // Ground Duck-Roll (on foot) or Front/Back Low Slide (on board)!
+      this.triggerDuckOrSlide();
+      return;
     }
 
     // Instant shortcut tricks & taunts + E for Rival Snatch / Wave
@@ -1460,15 +1881,35 @@ export class GameEngine {
     });
     world.add(this.playerRig.group);
 
-    // 3 Rival Pegman Racers
+    // 3 Rival Pegman Racers (Live shared-link multiplayer friends replace rival slots!)
     this.rivals = [];
     const baseSeed = hashString(stop.id) % 50;
-    const startX = [-3.9, 3.9, -1.4];
+    const startX = [-4.2, 4.2, 0];
     const startZ = [-5.5, -8.0, -10.5];
     for (let i = 0; i < 3; i++) {
+      const remoteMember = !isReplay ? this.mpRemoteMembers[i] : undefined;
       const rig = createRivalPegmanRig(baseSeed + i);
-      rig.group.position.set(startX[i], 0, startZ[i]);
-      world.add(rig.group);
+      let customRig: PegmanRig | undefined;
+
+      if (remoteMember) {
+        const memberGear = resolveEquippedGear(remoteMember.equipped);
+        customRig = createPegmanRig({
+          body: memberGear.body,
+          hair: memberGear.hair,
+          shades: memberGear.shades,
+          jacket: memberGear.jacket,
+          board: memberGear.board,
+        });
+        const tag = createPlayerNameTagSprite(remoteMember.name, '#00f5ff');
+        tag.position.set(0, 2.55, 0);
+        customRig.group.add(tag);
+        customRig.group.position.set(startX[i], 0, startZ[i]);
+        world.add(customRig.group);
+      } else {
+        rig.group.position.set(startX[i], 0, startZ[i]);
+        world.add(rig.group);
+      }
+
       this.rivals.push({
         id: i,
         x: startX[i],
@@ -1479,8 +1920,14 @@ export class GameEngine {
         speed: this.baseCruiseSpeed * (0.94 + i * 0.045),
         targetX: startX[i],
         laneTimer: 1.2 + i * 0.7,
-        hasBag: true,
+        hasBag: !remoteMember,
         snatchFlash: 0,
+        heldItem: null,
+        itemCooldown: 1.8 + i * 0.6,
+        slowTimer: 0,
+        remotePlayerId: remoteMember?.playerId,
+        remoteName: remoteMember?.name,
+        customRig,
         rig,
       });
     }
@@ -1861,9 +2308,23 @@ export class GameEngine {
           phase: sIdx * 1.4 + pOffset * 0.1,
         });
       }
-      // Bonus Traffic-Sign Board pickup right in the middle of the sidetrack!
+      // Bonus high-value Traffic-Sign Board pickup right in the middle of the sidetrack!
       const bSpec = TRAFFIC_SIGN_BOARDS[(sIdx * 5 + 2) % TRAFFIC_SIGN_BOARDS.length] ?? equippedBoardForSide;
       const bpMesh = createBoardPickupMesh(bSpec);
+      const sideSpecial: SpecialBoardType =
+        sIdx % 3 === 0 ? 'jet' : sIdx % 3 === 1 ? 'glide' : 'speed';
+      const sideCount = 3 + ((sIdx * 3) % 7); // 3..9 boards!
+      const sideBadgeText =
+        sideSpecial === 'jet'
+          ? `🚀 JET +${sideCount}`
+          : sideSpecial === 'glide'
+            ? `🪂 GLIDE +${sideCount}`
+            : `⚡ SPEED +${sideCount}`;
+      const sideBadgeColor =
+        sideSpecial === 'jet' ? '#ff6a00' : sideSpecial === 'glide' ? '#00f5ff' : '#ffe600';
+      const sideBadge = createBoardBadgeSprite(sideBadgeText, sideBadgeColor);
+      sideBadge.position.set(0, 2.7, 0);
+      bpMesh.add(sideBadge);
       bpMesh.position.set(trackX, 0, centerZ + 4);
       world.add(bpMesh);
       this.boardPickups.push({
@@ -1873,7 +2334,9 @@ export class GameEngine {
         collected: false,
         mesh: bpMesh,
         phase: sIdx * 2.1,
-        neonGlow: bSpec.neonGlow || '#ffd426',
+        neonGlow: sideBadgeColor,
+        boardCount: sideCount,
+        specialType: sideSpecial,
       });
     }
 
@@ -2018,7 +2481,7 @@ export class GameEngine {
       });
     }
 
-    // 4. 20 Glowing Spinning Traffic-Sign Board Pickups spaced cleanly across the 2x course!
+    // 4. 20 Numbered (+1 to +9) & Special (🚀 JET / 🪂 GLIDE / ⚡ SPEED) Traffic-Sign Board Pickups!
     const pickupCount = 20;
     const pickupStartZ = -48;
     const pickupEndZ = -this.courseLength + 120;
@@ -2028,12 +2491,39 @@ export class GameEngine {
       const t = pickupCount > 1 ? i / (pickupCount - 1) : 0;
       const bz = lerp(pickupStartZ, pickupEndZ, t);
       const laneX = lanes[(i + Math.floor(rng() * 3)) % lanes.length];
-      // Player's equipped Traffic-Sign Board appears frequently while cycling through the full roster!
       const boardSpec =
         i % 3 === 0
           ? equippedBoard
           : TRAFFIC_SIGN_BOARDS[(pickupBaseSeed + i) % TRAFFIC_SIGN_BOARDS.length];
+
+      // Vary surfboard prize counts from 1 to 9 boards, plus special Jet / Glide / Speed boards!
+      const boardCount = 1 + ((pickupBaseSeed + i * 7 + Math.floor(rng() * 9)) % 9);
+      let specialType: SpecialBoardType = 'normal';
+      if (i % 6 === 2) specialType = 'jet';
+      else if (i % 6 === 4) specialType = 'glide';
+      else if (i % 6 === 5) specialType = 'speed';
+
       const mesh = createBoardPickupMesh(boardSpec);
+      const badgeColor =
+        specialType === 'jet'
+          ? '#ff6a00'
+          : specialType === 'glide'
+            ? '#00f5ff'
+            : specialType === 'speed'
+              ? '#ffe600'
+              : '#00ff88';
+      const badgeLabel =
+        specialType === 'jet'
+          ? `🚀 JET +${boardCount}`
+          : specialType === 'glide'
+            ? `🪂 GLIDE +${boardCount}`
+            : specialType === 'speed'
+              ? `⚡ SPEED +${boardCount}`
+              : `🪧 +${boardCount}`;
+      const badge = createBoardBadgeSprite(badgeLabel, badgeColor);
+      badge.position.set(0, 2.7, 0);
+      mesh.add(badge);
+
       mesh.position.set(laneX, 0, bz);
       world.add(mesh);
       this.boardPickups.push({
@@ -2043,7 +2533,37 @@ export class GameEngine {
         collected: false,
         mesh,
         phase: i * 0.95,
-        neonGlow: boardSpec.neonGlow || '#00ff88',
+        neonGlow: badgeColor,
+        boardCount,
+        specialType,
+      });
+    }
+
+    // 4b. 18 Same-Lane Throw & Drop Track Item Pickups (Grab to throw forward or drop behind in same lane!)
+    this.trackItems = [];
+    this.projectiles = [];
+    this.droppedHazards = [];
+    const itemTypes: TrackItemType[] = ['shock_sign', 'traffic_cone', 'oil_slick'];
+    const itemCount = 18;
+    for (let i = 0; i < itemCount; i++) {
+      const t = (i + 0.4) / itemCount;
+      const iz = lerp(-75, -this.courseLength + 160, t);
+      const laneIdx = (i + 1 + Math.floor(rng() * 3)) % 3;
+      const lane = (laneIdx - 1) as -1 | 0 | 1;
+      const ix = lanes[laneIdx];
+      const itemType = itemTypes[(pickupBaseSeed + i) % itemTypes.length];
+      const mesh = createTrackItemPickupMesh(itemType);
+      mesh.position.set(ix, 0, iz);
+      world.add(mesh);
+      this.trackItems.push({
+        x: ix,
+        y: 1.25,
+        z: iz,
+        lane,
+        type: itemType,
+        collected: false,
+        phase: i * 1.15,
+        mesh,
       });
     }
 
@@ -2209,12 +2729,17 @@ export class GameEngine {
     this.coins = [];
     this.loots = [];
     this.boardPickups = [];
+    this.trackItems = [];
+    this.projectiles = [];
+    this.droppedHazards = [];
     this.rabidFans = [];
     this.barriers = [];
     this.drones = [];
     this.rivals = [];
     this.sceneryPool = [];
     this.lampPool = [];
+    this.chaserRig = null;
+    this.chaserActive = null;
   }
 
   // ==========================================================================
@@ -2261,10 +2786,21 @@ export class GameEngine {
 
     // Start ON FOOT with persistent earned Traffic-Sign Board stash (0..333, 9s each double-tap!)
     this.boardActive = false;
+    this.specialBoardType = 'normal';
     this.boardsCollected = gameStore.getSurfboardStock();
     this.boardTimeLeft = 0;
     this.boardMaxTime = 9.0;
     this.boardShieldReady = false;
+    this.heldItem = null;
+    this.duckSlideTimer = 0;
+    this.duckSlideAnim = 'roll';
+    this.slideSparkTimer = 0;
+    this.stumbleWindowLeft = 0;
+    this.stumbleGraceTimer = 0;
+    this.continueSecondsLeft = 10;
+    this.continueReason = '';
+    this.continueInvulnTimer = 0;
+    this.clearChaser();
     this.currentZoneIndex = 1;
     this.courseZoneName = 'ZONE 1 • INTERSTATE FREEWAY';
     this.inBonusSidetrack = false;
@@ -2551,17 +3087,84 @@ export class GameEngine {
       return;
     }
 
+    // ── 10-SECOND CONTINUE COUNTDOWN PHASE (Ad / Pay Hook Ready!) ───────────
+    if (this.phase === 'continue_prompt') {
+      this.continueSecondsLeft = Math.max(0, this.continueSecondsLeft - realDt);
+      if (this.chaserRig) {
+        this.chaserRig.group.position.set(this.px, 0, this.pz + 3.2);
+        this.chaserRig.update(this.worldTime);
+      }
+      this.updateParticles(realDt);
+      this.hudEmitTimer += realDt;
+      if (this.hudEmitTimer >= 0.08) {
+        this.hudEmitTimer = 0;
+        this.emitHudSnapshot();
+      }
+      if (this.continueSecondsLeft <= 0) {
+        this.finishRunEarly();
+      }
+      return;
+    }
+
     // ── ACTIVE RACING / SNATCH & GRAB ZONE PHASE ────────────────────────────
     this.elapsed += simDt;
 
-    // 0. Traffic-Sign Board active duration countdown
+    // Live Shared-Link Multiplayer 20Hz State Broadcast
+    if (multiplayerManager.isActiveSession()) {
+      this.mpSendTimer += realDt;
+      if (this.mpSendTimer >= 0.05) {
+        this.mpSendTimer = 0;
+        multiplayerManager.sendRaceState({
+          playerId: multiplayerManager.getLocalPlayerId(),
+          x: this.px,
+          y: this.py,
+          z: this.pz,
+          speed: this.speed,
+          boardActive: this.boardActive,
+          animType: this.activeAnim,
+          animProgress: this.animDuration > 0 ? clamp(this.animTimer / this.animDuration, 0, 1) : 0,
+          finished: false,
+          finishTime: 0,
+          score: Math.round(this.score),
+        });
+      }
+    }
+
+    // Pursuer Chase (Police / Dog / Fire-Breathing Dragon) & 6-Second Stumble Window!
+    if (this.continueInvulnTimer > 0) this.continueInvulnTimer = Math.max(0, this.continueInvulnTimer - simDt);
+    if (this.stumbleGraceTimer > 0) this.stumbleGraceTimer = Math.max(0, this.stumbleGraceTimer - simDt);
+    if (this.stumbleWindowLeft > 0) {
+      this.stumbleWindowLeft = Math.max(0, this.stumbleWindowLeft - simDt);
+      if (this.chaserRig) {
+        // Close right in behind Pegman during the 6-second danger window!
+        const targetOffset = 3.8 + (1 - this.stumbleWindowLeft / 6.0) * 3.2;
+        this.chaserZOffset = lerp(this.chaserZOffset, targetOffset, clamp(simDt * 5.0, 0, 1));
+        this.chaserRig.group.position.x = lerp(this.chaserRig.group.position.x, this.px, clamp(simDt * 7.5, 0, 1));
+        this.chaserRig.group.position.z = this.pz + this.chaserZOffset;
+        this.chaserRig.update(this.worldTime);
+      }
+      if (this.stumbleWindowLeft <= 0) {
+        this.clearChaser();
+        this.pushCallout('✅ ESCAPED THE CHASE!', '💨', '#39ff14');
+      }
+    } else if (this.chaserRig) {
+      this.clearChaser();
+    }
+
+    // 0. Traffic-Sign Board active duration countdown (9s standard or special Jet/Glide/Speed!)
     if (this.boardActive) {
       this.boardTimeLeft -= simDt;
       if (this.boardTimeLeft <= 0) {
         this.boardTimeLeft = 0;
         this.boardActive = false;
+        this.specialBoardType = 'normal';
         this.boardShieldReady = false;
-        if (!this.activeTrick && this.bailTimer <= 0 && this.activeAnim !== 'crouch') {
+        if (
+          !this.activeTrick &&
+          this.bailTimer <= 0 &&
+          this.duckSlideTimer <= 0 &&
+          this.activeAnim !== 'crouch'
+        ) {
           this.activeAnim = 'run';
         }
         this.pushCallout('👟 BACK ON FOOT! GRAB SIGN BOARDS!', '👟', '#00f5ff');
@@ -2799,7 +3402,13 @@ export class GameEngine {
       this.boostBurstTimer -= simDt;
     }
 
-    const boardSpeedMult = this.boardActive ? 1.16 : 1.0;
+    const boardSpeedMult = !this.boardActive
+      ? 1.0
+      : this.specialBoardType === 'speed'
+        ? 1.45
+        : this.specialBoardType === 'jet'
+          ? 1.28
+          : 1.16;
     const effectiveCruise = this.baseCruiseSpeed * boardSpeedMult;
     const effectiveMaxBoost = this.maxBoostSpeed * boardSpeedMult;
 
@@ -2876,28 +3485,101 @@ export class GameEngine {
     this.score += Math.round(this.speed * simDt * 1.4);
     this.boostMeter = clamp(this.boostMeter + simDt * 4.5, 0, 100);
 
-    // Crouch-charge on ground (keyboard Down or Swipe Down!)
+    // Duck-Roll (on foot) & Front/Back Low Slide (on board) timers + road sparks!
     if (this.swipeCrouchTimer > 0) {
       this.swipeCrouchTimer -= simDt;
     }
-    const crouching = downHeld || this.swipeCrouchTimer > 0;
-    if (crouching && !this.activeTrick && this.bailTimer <= 0 && this.activeAnim !== 'board_deploy') {
-      this.crouchCharge = clamp(this.crouchCharge + simDt * 1.8, 0, 1);
-      this.activeAnim = 'crouch';
+    if (this.duckSlideTimer > 0) {
+      this.duckSlideTimer = Math.max(0, this.duckSlideTimer - simDt);
+      this.animTimer += simDt;
+      if (!this.activeTrick && this.bailTimer <= 0 && this.activeAnim !== 'board_deploy') {
+        this.activeAnim = this.duckSlideAnim;
+        this.crouchCharge = clamp(this.crouchCharge + simDt * 1.8, 0, 1);
+      }
+      if (this.boardActive) {
+        this.slideSparkTimer -= simDt;
+        if (this.slideSparkTimer <= 0) {
+          this.slideSparkTimer = 0.045;
+          const glow = this.resolvedGear?.board.neonGlow || '#00f5ff';
+          this.spawnBurst(this.px, this.py + 0.1, this.pz + 0.35, 3, [glow, '#ffe600', '#ffffff'], 7);
+        }
+      }
+      if (this.duckSlideTimer <= 0 && !downHeld) {
+        if (
+          !this.activeTrick &&
+          this.bailTimer <= 0 &&
+          (this.activeAnim === 'roll' ||
+            this.activeAnim === 'slide_front' ||
+            this.activeAnim === 'slide_back')
+        ) {
+          this.activeAnim = this.getDefaultGroundAnim();
+          this.animTimer = 0;
+        }
+      }
+    } else if (downHeld && !this.activeTrick && this.bailTimer <= 0 && this.activeAnim !== 'board_deploy') {
+      this.triggerDuckOrSlide();
     } else {
       this.crouchCharge = Math.max(0, this.crouchCharge - simDt * 3.0);
-      if (!this.activeTrick && this.bailTimer <= 0 && this.activeAnim === 'crouch') {
+      if (
+        !this.activeTrick &&
+        this.bailTimer <= 0 &&
+        (this.activeAnim === 'crouch' ||
+          this.activeAnim === 'roll' ||
+          this.activeAnim === 'slide_front' ||
+          this.activeAnim === 'slide_back')
+      ) {
         this.activeAnim = this.getDefaultGroundAnim();
       }
     }
 
-    // Vertical Gravity & Ramp / Ground Interaction (skipped while locked onto a vertical skyscraper wall!)
+    // Vertical Gravity, Jet Board Flight, Glide Board Long-Distance Gliding & Ramp Interaction!
     const rampSurfaceY = this.activeWallRun ? this.py : this.evaluateRampInteraction(prevPz, simDt);
 
     if (!this.activeWallRun) {
-      if (this.airborne && !this.grindingRamp) {
+      if (this.boardActive && this.specialBoardType === 'jet') {
+        // 🚀 JET BOARD: Flies smoothly above ground obstacles with twin plasma jets!
+        const hoverY = 4.6 + Math.sin(this.worldTime * 4.5) * 0.28;
+        this.py = lerp(this.py, Math.max(hoverY, rampSurfaceY + 1.2), clamp(simDt * 6.5, 0, 1));
+        this.vy = 0;
+        this.airborne = true;
         this.airTime += simDt;
-        this.vy -= 30.5 * simDt;
+        if (Math.random() < simDt * 24) {
+          this.spawnParticle(
+            this.px + (Math.random() - 0.5) * 0.6,
+            this.py + 0.1,
+            this.pz + 0.9,
+            (Math.random() - 0.5) * 1.4,
+            -1.2,
+            4.0,
+            0.32,
+            0.7,
+            0,
+            Math.random() < 0.5 ? '#ff6a00' : '#00f5ff'
+          );
+        }
+      } else if (this.airborne && !this.grindingRamp) {
+        this.airTime += simDt;
+        // 🪂 GLIDE BOARD: Ultra-low descent gravity so jumps & ramps glide long distance!
+        const isGliding = this.boardActive && this.specialBoardType === 'glide' && this.vy < 0;
+        const grav = isGliding ? 8.4 : 30.5;
+        this.vy -= grav * simDt;
+        if (isGliding) {
+          this.vy = Math.max(this.vy, -3.4);
+          if (Math.random() < simDt * 18) {
+            this.spawnParticle(
+              this.px + (Math.random() > 0.5 ? 0.9 : -0.9),
+              this.py + 0.35,
+              this.pz + 0.5,
+              0,
+              0.2,
+              2.5,
+              0.38,
+              0.55,
+              0,
+              '#00f5ff'
+            );
+          }
+        }
         this.py += this.vy * simDt;
 
         const floorY = Math.max(0, rampSurfaceY);
@@ -3420,28 +4102,195 @@ export class GameEngine {
       }
 
       const dist = Math.hypot(this.px - bp.x, this.py + 0.85 - bp.y, this.pz - bp.z);
-      if (dist < 2.6) {
+      if (dist < 2.8) {
         bp.collected = true;
         bp.mesh.visible = false;
-        this.score += 350;
+        this.score += 350 + bp.boardCount * 80;
         audioEngine.playBoardCollect();
-        this.spawnShockwave(bp.x, 0.9, bp.z, bp.neonGlow || '#00ff88', 3.8);
-        this.spawnBurst(bp.x, 1.3, bp.z, 22, ['#00ff88', '#ffd700', '#39ff14', bp.neonGlow], 11);
+        this.spawnShockwave(bp.x, 0.9, bp.z, bp.neonGlow || '#00ff88', 4.2);
+        this.spawnBurst(bp.x, 1.3, bp.z, 24, ['#00ff88', '#ffd700', '#39ff14', bp.neonGlow], 12);
 
         const prevStock = gameStore.getSurfboardStock();
-        this.boardsCollected = gameStore.addSurfboards(1);
-        if (prevStock >= MAX_SURFBOARD_STOCK) {
+        this.boardsCollected = gameStore.addSurfboards(bp.boardCount);
+
+        if (bp.specialType !== 'normal') {
+          // Special Board Pickup (🚀 JET / 🪂 GLIDE / ⚡ SPEED) activates immediately for 9 seconds!
+          this.boardActive = true;
+          this.specialBoardType = bp.specialType;
+          this.boardMaxTime = 9.0;
+          this.boardTimeLeft = 9.0;
+          this.boardShieldReady = true;
+          this.flameBoost = 2.3;
+          audioEngine.playBoardDeploy();
+          const label =
+            bp.specialType === 'jet'
+              ? `🚀 JET BOARD FLIGHT (9s)! +${bp.boardCount} BOARDS`
+              : bp.specialType === 'glide'
+                ? `🪂 GLIDE BOARD (9s)! +${bp.boardCount} BOARDS`
+                : `⚡ HYPER SPEED BOARD (9s)! +${bp.boardCount} BOARDS`;
+          this.pushCallout(label, bp.specialType === 'jet' ? '🚀' : bp.specialType === 'glide' ? '🪂' : '⚡', bp.neonGlow);
+        } else if (prevStock >= MAX_SURFBOARD_STOCK) {
           this.cash += 100;
           this.lootCash += 100;
           this.pushCallout(`🪧 MAX BOARDS (${MAX_SURFBOARD_STOCK})! +$100 BONUS!`, '🪧', '#ffd426');
         } else {
           this.pushCallout(
-            `🪧 BOARD EARNED (${this.boardsCollected}/${MAX_SURFBOARD_STOCK}) • 2×TAP = 9s SURF!`,
+            `🪧 +${bp.boardCount} BOARD${bp.boardCount > 1 ? 'S' : ''}! (${this.boardsCollected}/${MAX_SURFBOARD_STOCK})`,
             '🪧',
             '#00ff88'
           );
         }
         this.emitHudSnapshot();
+      }
+    }
+
+    // 1c. Same-Lane Throw & Drop Track Item Pickups (for Player!)
+    for (const ti of this.trackItems) {
+      if (ti.collected) continue;
+      const dz = ti.z - this.pz;
+      if (dz > 28 || dz < -200) continue;
+
+      const ud = ti.mesh.userData as { cube?: THREE.Object3D; ring?: THREE.Object3D };
+      if (ud.cube) {
+        ud.cube.rotation.y = this.worldTime * 2.8 + ti.phase;
+        ud.cube.rotation.x = this.worldTime * 1.6 + ti.phase;
+        ud.cube.position.y = 1.25 + Math.sin(this.worldTime * 4 + ti.phase) * 0.18;
+      }
+      if (ud.ring) {
+        ud.ring.rotation.z = this.worldTime * 2.4;
+        ud.ring.rotation.x = Math.PI * 0.35;
+      }
+
+      if (Math.hypot(this.px - ti.x, this.pz - ti.z) < 2.55 && this.py < 2.8) {
+        ti.collected = true;
+        ti.mesh.visible = false;
+        this.heldItem = getTrackItemMeta(ti.type);
+        this.score += 200;
+        audioEngine.playLootSnatch();
+        this.spawnShockwave(ti.x, 0.8, ti.z, '#00f5ff', 3.2);
+        this.pushCallout(
+          `${this.heldItem.emoji} GOT ${this.heldItem.name}! (${this.heldItem.action} SAME LANE)`,
+          this.heldItem.emoji,
+          '#00f5ff'
+        );
+        this.emitHudSnapshot();
+      }
+    }
+
+    // 1d. Active Forward-Thrown Shock-Sign Projectiles (Strictly SAME-LANE Hits!)
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const proj = this.projectiles[i];
+      proj.life -= simDt;
+      proj.z -= proj.speed * simDt;
+      proj.mesh.position.set(proj.x, 0.95 + Math.sin(this.worldTime * 14) * 0.12, proj.z);
+      proj.mesh.rotation.y += simDt * 18;
+
+      let consumed = proj.life <= 0;
+
+      // Hit check against Player (ONLY when in the EXACT SAME LANE!)
+      if (
+        !consumed &&
+        proj.ownerId !== 'player' &&
+        this.currentLane === proj.lane &&
+        Math.abs(this.px - proj.x) <= 1.85 &&
+        Math.abs(this.pz - proj.z) < 2.2 &&
+        this.py < 2.1
+      ) {
+        consumed = true;
+        this.spawnBurst(proj.x, 1.0, proj.z, 20, ['#00f5ff', '#ffe600', '#ffffff'], 11);
+        this.handleStumbleOrCatch('⚡ HIT BY LANE SHOCK SIGN!', '#00f5ff');
+      }
+
+      // Hit check against Rivals (ONLY when in the EXACT SAME LANE!)
+      if (!consumed) {
+        for (const r of this.rivals) {
+          if (proj.ownerId === `rival_${r.id}`) continue;
+          const rLane = getLaneFromX(r.x);
+          if (
+            rLane === proj.lane &&
+            Math.abs(r.x - proj.x) <= 1.85 &&
+            Math.abs(r.z - proj.z) < 2.4 &&
+            r.y < 2.1
+          ) {
+            consumed = true;
+            r.slowTimer = 2.6;
+            r.speed *= 0.52;
+            r.snatchFlash = 1.2;
+            this.spawnShockwave(r.x, 0.9, r.z, '#00f5ff', 3.8);
+            this.spawnBurst(r.x, 1.1, r.z, 22, ['#00f5ff', '#ffe600', '#ffffff'], 11);
+            if (proj.ownerId === 'player') {
+              this.score += 300;
+              audioEngine.playLootSnatch();
+              this.pushCallout('⚡ SAME-LANE HIT! RIVAL SLOWED +300', '⚡', '#00f5ff');
+              this.emitHudSnapshot();
+            }
+            break;
+          }
+        }
+      }
+
+      if (consumed) {
+        this.worldGroup?.remove(proj.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // 1e. Dropped Behind Hazards (Traffic Cone Traps & Oil Slicks — Strictly SAME-LANE Hits!)
+    for (let i = this.droppedHazards.length - 1; i >= 0; i--) {
+      const haz = this.droppedHazards[i];
+      haz.life -= simDt;
+      if (haz.type === 'oil_slick') {
+        haz.mesh.rotation.y += simDt * 0.8;
+      }
+
+      // Hit check against Player (ONLY when in the EXACT SAME LANE & low!)
+      if (
+        !haz.triggered &&
+        haz.ownerId !== 'player' &&
+        this.currentLane === haz.lane &&
+        Math.abs(this.px - haz.x) <= 1.85 &&
+        Math.abs(this.pz - haz.z) < 2.1 &&
+        this.py < 1.2
+      ) {
+        haz.triggered = true;
+        this.spawnBurst(haz.x, 0.6, haz.z, 18, ['#ff6b00', '#d946ef', '#ffffff'], 10);
+        this.handleStumbleOrCatch(
+          haz.type === 'traffic_cone' ? '🚧 HIT DROPPED CONE TRAP!' : '🛢️ SLIPPED ON OIL SLICK!',
+          haz.type === 'traffic_cone' ? '#ff6b00' : '#d946ef'
+        );
+      }
+
+      // Hit check against Rivals (ONLY when in the EXACT SAME LANE!)
+      if (!haz.triggered) {
+        for (const r of this.rivals) {
+          if (haz.ownerId === `rival_${r.id}`) continue;
+          const rLane = getLaneFromX(r.x);
+          if (
+            rLane === haz.lane &&
+            Math.abs(r.x - haz.x) <= 1.85 &&
+            Math.abs(r.z - haz.z) < 2.2 &&
+            r.y < 1.2
+          ) {
+            haz.triggered = true;
+            r.slowTimer = 2.8;
+            r.speed *= 0.48;
+            r.snatchFlash = 1.2;
+            this.spawnShockwave(r.x, 0.4, r.z, '#ff6b00', 3.4);
+            this.spawnBurst(r.x, 0.7, r.z, 20, ['#ff6b00', '#d946ef', '#ffffff'], 10);
+            if (haz.ownerId === 'player') {
+              this.score += 300;
+              audioEngine.playLootSnatch();
+              this.pushCallout('🚧 SAME-LANE TRAP HIT! RIVAL SLOWED +300', '🚧', '#ff6b00');
+              this.emitHudSnapshot();
+            }
+            break;
+          }
+        }
+      }
+
+      if (haz.triggered || haz.life <= 0) {
+        this.worldGroup?.remove(haz.mesh);
+        this.droppedHazards.splice(i, 1);
       }
     }
 
@@ -3514,21 +4363,49 @@ export class GameEngine {
       }
     }
 
-    // 3. Highway Barriers (jumpable or dodgeable; bouncing stumble on hit, absorbed by Board Shield!)
+    const isDuckingUnder =
+      this.duckSlideTimer > 0 ||
+      this.activeAnim === 'roll' ||
+      this.activeAnim === 'slide_front' ||
+      this.activeAnim === 'slide_back';
+
+    // 3. Highway Barriers: Duck-Roll/Board-Slide UNDER, Jump OVER, Near-Hit = Stumble+Chase, Direct-Hit = 10s Continue!
     for (const b of this.barriers) {
       if (b.hit) continue;
-      if (Math.abs(this.pz - b.z) < 1.35 && Math.abs(this.px - b.x) < 1.75 && this.py < 1.15) {
+      if (Math.abs(this.pz - b.z) < 1.35 && Math.abs(this.px - b.x) < 1.9 && this.py < 1.15) {
         b.hit = true;
+        if (isDuckingUnder) {
+          // Cleanly rolled or board-slid underneath the barrier!
+          this.score += 150;
+          this.boostMeter = clamp(this.boostMeter + 10, 0, 100);
+          this.spawnBurst(this.px, 0.25, this.pz, 12, ['#00f5ff', '#39ff14', '#ffffff'], 8);
+          this.pushCallout(
+            this.boardActive ? '🏄 CLEAN BOARD SLIDE UNDER! +150' : '🌀 TUCK-ROLL UNDER! +150',
+            '✨',
+            '#39ff14'
+          );
+          continue;
+        }
+
         b.mesh.visible = false;
-        const stumbled = this.applyHazardStumble('BARRIER BUMP!', '#ff006e');
-        if (stumbled) {
-          audioEngine.playCrash();
+        const lateralDist = Math.abs(this.px - b.x);
+        if (lateralDist < 0.85 && this.continueInvulnTimer <= 0) {
+          // Direct Center Hit! Shield saves once, otherwise ends race into 10-second Continue Timer!
+          if (this.boardActive && this.boardShieldReady) {
+            this.handleStumbleOrCatch('🛡️ SHIELDED BARRIER!', '#00f5ff');
+          } else {
+            this.triggerContinuePrompt('💥 DIRECT BARRIER CRASH!');
+            return;
+          }
+        } else {
+          // Near-Hit Clip -> Stumble + Police/Dog/Fire Dragon Chase (2nd stumble in 6s -> Continue Timer!)
+          this.handleStumbleOrCatch('NEAR-HIT STUMBLE!', '#ff006e');
           this.spawnBurst(b.x, 0.9, b.z, 24, ['#ffb703', '#ff006e', '#ffffff'], 11);
         }
       }
     }
 
-    // 4. Patrolling Security Drones (sweeping red spotlight beams)
+    // 4. Patrolling Security Drones (Roll/Slide under beam, Jump over, Near-Hit = Stumble+Chase, Direct-Hit = Continue!)
     for (const d of this.drones) {
       if (d.hitCooldown > 0) d.hitCooldown -= simDt;
       if (Math.abs(d.z - this.pz) > 180) continue;
@@ -3537,7 +4414,6 @@ export class GameEngine {
       d.mesh.position.set(d.x, d.y + Math.sin(this.worldTime * 4 + d.phase) * 0.22, d.z);
       d.mesh.rotation.z = -Math.cos(this.worldTime * d.speed + d.phase) * 0.16;
 
-      // Spin drone rotors
       const rotors = d.mesh.userData.rotors as THREE.Mesh[] | undefined;
       if (rotors) {
         for (const r of rotors) {
@@ -3545,17 +4421,37 @@ export class GameEngine {
         }
       }
 
-      // Spotlight beam hit check (dodge around or jump over py >= 2.1!)
       if (
         d.hitCooldown <= 0 &&
         Math.abs(this.pz - d.z) < 1.65 &&
-        Math.abs(this.px - d.x) < 1.55 &&
+        Math.abs(this.px - d.x) < 1.7 &&
         this.py < 2.1
       ) {
         d.hitCooldown = 1.6;
-        const stumbled = this.applyHazardStumble('DRONE BEAM ZAP!', '#ff1e42');
-        if (stumbled) {
+        if (isDuckingUnder) {
+          this.score += 180;
+          this.flameBoost = Math.max(this.flameBoost, 1.3);
+          this.spawnBurst(this.px, 0.3, this.pz, 12, ['#00f5ff', '#ffe600', '#ffffff'], 8);
+          this.pushCallout(
+            this.boardActive ? '🏄 SLID UNDER DRONE BEAM! +180' : '🌀 ROLLED UNDER DRONE BEAM! +180',
+            '✨',
+            '#00f5ff'
+          );
+          continue;
+        }
+
+        const lateralDist = Math.abs(this.px - d.x);
+        if (lateralDist < 0.72 && this.continueInvulnTimer <= 0) {
+          if (this.boardActive && this.boardShieldReady) {
+            this.handleStumbleOrCatch('🛡️ SHIELDED DRONE BEAM!', '#00f5ff');
+          } else {
+            audioEngine.playDroneWarning();
+            this.triggerContinuePrompt('🚨 DIRECT DRONE BEAM HIT!');
+            return;
+          }
+        } else {
           audioEngine.playDroneWarning();
+          this.handleStumbleOrCatch('DRONE NEAR-HIT!', '#ff1e42');
           this.spawnShockwave(this.px, 0.25, this.pz, '#ff1e42', 3.0);
           this.spawnBurst(this.px, 1.1, this.pz, 20, ['#ff1e42', '#ffbe0b', '#ffffff'], 10);
         }
@@ -3691,25 +4587,64 @@ export class GameEngine {
     let snatchableNearby = false;
 
     for (const r of this.rivals) {
-      // Dynamic competitive rubber-banding so rivals stay exciting & snatchable!
+      // ── LIVE MULTIPLAYER HUMAN FRIEND ─────────────────────────────────────
+      if (r.remotePlayerId && r.customRig) {
+        if (r.remotePacket) {
+          const pk = r.remotePacket;
+          r.x = lerp(r.x, pk.x, clamp(simDt * 14, 0, 1));
+          r.y = lerp(r.y, pk.y, clamp(simDt * 14, 0, 1));
+          r.z = lerp(r.z, pk.z, clamp(simDt * 12, 0, 1));
+          r.speed = pk.speed;
+          r.customRig.group.position.set(r.x, r.y, r.z);
+          r.customRig.update({
+            dt: simDt,
+            time: this.worldTime,
+            speedRatio: clamp(r.speed / Math.max(1, this.maxBoostSpeed), 0, 1.3),
+            leanX: 0,
+            airborne: r.y > 0.25,
+            animType: (pk.animType as AnimName) || (pk.boardActive ? 'surf' : 'run'),
+            animProgress: pk.animProgress,
+            flameBoost: pk.boardActive ? 1.1 : 0.4,
+            boardVisible: pk.boardActive,
+          });
+        } else {
+          r.customRig.group.position.set(r.x, r.y, r.z);
+          r.customRig.update({
+            dt: simDt,
+            time: this.worldTime,
+            speedRatio: 0.4,
+            leanX: 0,
+            airborne: false,
+            animType: 'run',
+            animProgress: 0,
+            flameBoost: 0.3,
+            boardVisible: false,
+          });
+        }
+        if (r.z < this.pz) aheadCount++;
+        continue;
+      }
+
+      // ── AI RIVAL RACER ────────────────────────────────────────────────────
       const relZ = r.z - this.pz; // negative = rival is ahead of player
       const diffFactor = 0.96 + stop.difficulty * 0.025 + r.id * 0.022;
       let targetSpeed = this.baseCruiseSpeed * diffFactor;
 
       if (relZ < -32) {
-        // Rival is far ahead — ease up slightly so player can catch & battle
         targetSpeed *= 0.86;
       } else if (relZ > 24) {
-        // Rival fell behind — rubber-band catch-up
         targetSpeed = Math.max(targetSpeed, this.speed * 1.12);
       } else if (Math.abs(relZ) < 12 && r.hasBag) {
-        // Competitive wheel-to-wheel tension!
         targetSpeed = lerp(targetSpeed, this.speed * 0.99, 0.35);
       }
 
       if (r.snatchFlash > 0) {
         r.snatchFlash -= simDt;
         targetSpeed *= 0.82;
+      }
+      if (r.slowTimer > 0) {
+        r.slowTimer -= simDt;
+        targetSpeed *= 0.56;
       }
 
       r.speed = lerp(r.speed, targetSpeed, clamp(simDt * 3.0, 0, 1));
@@ -3723,6 +4658,53 @@ export class GameEngine {
         r.targetX = lanes[Math.floor((Math.sin(this.worldTime * 2.1 + r.id * 3.7) * 0.5 + 0.5) * lanes.length) % lanes.length];
       }
       r.x = lerp(r.x, r.targetX, clamp(simDt * 3.2, 0, 1));
+
+      // AI Rival grabs Track Item Pickups in their lane!
+      if (!r.heldItem) {
+        for (const ti of this.trackItems) {
+          if (ti.collected) continue;
+          if (Math.abs(r.z - ti.z) < 2.4 && Math.abs(r.x - ti.x) < 2.2) {
+            ti.collected = true;
+            ti.mesh.visible = false;
+            r.heldItem = ti.type;
+            r.itemCooldown = 0.7;
+            break;
+          }
+        }
+      }
+
+      // AI Rival uses held item ONLY when another racer (player or rival) is in the EXACT SAME LANE!
+      if (r.itemCooldown > 0) r.itemCooldown -= simDt;
+      if (r.heldItem && r.itemCooldown <= 0) {
+        const rLane = getLaneFromX(r.x);
+        const rLaneX = this.laneXs[rLane + 1];
+        const targets: Array<{ lane: -1 | 0 | 1; z: number }> = [
+          { lane: this.currentLane, z: this.pz },
+          ...this.rivals
+            .filter((o) => o.id !== r.id)
+            .map((o) => ({ lane: getLaneFromX(o.x), z: o.z })),
+        ];
+
+        if (r.heldItem === 'shock_sign') {
+          // Throw forward ONLY if someone is ahead in the EXACT SAME LANE!
+          const hasAheadSameLane = targets.some((t) => t.lane === rLane && r.z - t.z > 6 && r.z - t.z < 58);
+          if (hasAheadSameLane) {
+            const typeToUse = r.heldItem;
+            r.heldItem = null;
+            r.itemCooldown = 2.6;
+            this.spawnItemAction(`rival_${r.id}`, typeToUse, rLane, rLaneX, r.z, r.speed);
+          }
+        } else {
+          // Drop behind ONLY if someone is trailing in the EXACT SAME LANE!
+          const hasBehindSameLane = targets.some((t) => t.lane === rLane && t.z - r.z > 4 && t.z - r.z < 38);
+          if (hasBehindSameLane) {
+            const typeToUse = r.heldItem;
+            r.heldItem = null;
+            r.itemCooldown = 2.6;
+            this.spawnItemAction(`rival_${r.id}`, typeToUse, rLane, rLaneX, r.z, r.speed);
+          }
+        }
+      }
 
       // Small hop when passing over kicker/mega ramps
       for (const ramp of this.ramps) {
@@ -3754,7 +4736,6 @@ export class GameEngine {
         const dist = Math.hypot(this.px - r.x, this.pz - r.z);
         if (dist <= 4.6) {
           snatchableNearby = true;
-          // Auto-snatch when flying past closely while boosting or airborne!
           if (dist <= 2.55 && (this.boostBurstTimer > 0 || this.airborne)) {
             this.performRivalSnatch(r);
           }
@@ -4449,10 +5430,18 @@ export class GameEngine {
       airborne: this.airborne,
       airTime: Number(this.airTime.toFixed(2)),
       boardActive: this.boardActive,
+      specialBoardType: this.specialBoardType,
       boardsCollected: this.boardsCollected,
       boardTimeLeft: Number(this.boardTimeLeft.toFixed(2)),
       boardMaxTime: this.boardMaxTime,
       boardShieldReady: this.boardShieldReady,
+      heldItem: this.heldItem,
+      chaserActive: this.chaserActive,
+      stumbleWindowLeft: Number(this.stumbleWindowLeft.toFixed(2)),
+      continueSecondsLeft: Number(this.continueSecondsLeft.toFixed(1)),
+      continueReason: this.continueReason,
+      multiplayerRoomCode: multiplayerManager.getSnapshot().roomCode,
+      multiplayerPeerCount: multiplayerManager.getSnapshot().members.length,
       rabidFanAlert: this.rabidFanAlert,
       comboCount: this.comboCount,
       comboPoints: Math.round(this.comboPoints),

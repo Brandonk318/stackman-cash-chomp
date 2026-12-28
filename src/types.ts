@@ -256,6 +256,17 @@ export interface StopRecord {
   stars: 0 | 1 | 2 | 3;
 }
 
+export type TrackItemType = 'shock_sign' | 'traffic_cone' | 'oil_slick';
+export type SpecialBoardType = 'normal' | 'jet' | 'glide' | 'speed';
+export type ChaserType = 'police' | 'dog' | 'dragon';
+
+export interface HeldTrackItem {
+  type: TrackItemType;
+  name: string;
+  emoji: string;
+  action: 'THROW' | 'DROP';
+}
+
 export interface ReplayFrame {
   t: number;
   px: number;
@@ -268,7 +279,17 @@ export interface ReplayFrame {
   boardActive: boolean;
   speed: number;
   airborne: boolean;
-  animType: TrickAnimType | 'run' | 'surf' | 'crouch' | 'board_deploy' | 'win_dance' | 'bail';
+  animType:
+    | TrickAnimType
+    | 'run'
+    | 'surf'
+    | 'crouch'
+    | 'roll'
+    | 'slide_front'
+    | 'slide_back'
+    | 'board_deploy'
+    | 'win_dance'
+    | 'bail';
   animProgress: number;
   flameBoost: number;
   inSnatchZone: boolean;
@@ -307,7 +328,7 @@ export interface RunResult {
 }
 
 export interface HudSnapshot {
-  phase: 'countdown' | 'racing' | 'snatch_zone' | 'win_slowmo' | 'finished' | 'replay';
+  phase: 'countdown' | 'racing' | 'snatch_zone' | 'continue_prompt' | 'win_slowmo' | 'finished' | 'replay';
   countdownValue: number;
   stop: RouteStop;
   progress: number; // 0..1
@@ -324,10 +345,18 @@ export interface HudSnapshot {
   airborne: boolean;
   airTime: number;
   boardActive: boolean;
+  specialBoardType: SpecialBoardType;
   boardsCollected: number;
   boardTimeLeft: number;
   boardMaxTime: number;
   boardShieldReady: boolean;
+  heldItem: HeldTrackItem | null;
+  chaserActive: ChaserType | null;
+  stumbleWindowLeft: number;
+  continueSecondsLeft: number;
+  continueReason: string;
+  multiplayerRoomCode?: string | null;
+  multiplayerPeerCount?: number;
   rabidFanAlert: string | null;
   comboCount: number;
   comboPoints: number;

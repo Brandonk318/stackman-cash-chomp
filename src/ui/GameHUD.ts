@@ -6,6 +6,9 @@ export interface GameHUDCallbacks {
   onToggleMusic: () => void;
   onJump: () => void;
   onDeployBoard?: () => void;
+  onUseItem?: () => void;
+  onAcceptContinue?: () => void;
+  onDeclineContinue?: () => void;
   onTrickDir: (dir: TrickDir) => void;
   onShortcut: (key: string) => void;
   onSnatch: () => void;
@@ -62,6 +65,9 @@ export class GameHUD {
   private rootEl!: HTMLDivElement;
   private slowMoFxEl!: HTMLDivElement;
   private resultsOverlayEl!: HTMLDivElement;
+  private continueOverlayEl!: HTMLDivElement;
+  private continueNumEl!: HTMLDivElement;
+  private continueReasonEl!: HTMLDivElement;
 
   // Slim Top Bar Elements
   private rankPosEl!: HTMLSpanElement;
@@ -69,6 +75,8 @@ export class GameHUD {
   private boardChipBtn!: HTMLButtonElement;
   private boardChipTextEl!: HTMLSpanElement;
   private boardChipBarEl!: HTMLDivElement;
+  private itemChipBtn!: HTMLButtonElement;
+  private chaserChipEl!: HTMLSpanElement;
 
   private gpsShieldEl!: HTMLSpanElement;
   private gpsZoneEl!: HTMLSpanElement;
@@ -92,6 +100,9 @@ export class GameHUD {
   private lastSpeed = -1;
   private lastBoardKey = '';
   private lastBoardPct = -1;
+  private lastItemKey = '';
+  private lastChaserKey = '';
+  private lastContinueKey = '';
   private lastStopId = '';
   private lastZoneText = '';
   private lastDistMeters = -1;
@@ -130,6 +141,8 @@ export class GameHUD {
           <span class="hud-slim-board-text">🪧 0/333</span>
           <div class="hud-slim-board-track"><div class="hud-slim-board-fill"></div></div>
         </button>
+        <button type="button" class="hud-slim-item hidden" title="Tap or press X to Throw / Drop in your lane">⚡ THROW</button>
+        <span class="hud-slim-chaser hidden" title="Outrun the pursuer without stumbling again!">🚓 6.0s</span>
       </div>
 
       <div class="hud-slim-gps">
@@ -159,6 +172,8 @@ export class GameHUD {
     this.boardChipBtn = topBar.querySelector('.hud-slim-board') as HTMLButtonElement;
     this.boardChipTextEl = topBar.querySelector('.hud-slim-board-text') as HTMLSpanElement;
     this.boardChipBarEl = topBar.querySelector('.hud-slim-board-fill') as HTMLDivElement;
+    this.itemChipBtn = topBar.querySelector('.hud-slim-item') as HTMLButtonElement;
+    this.chaserChipEl = topBar.querySelector('.hud-slim-chaser') as HTMLSpanElement;
 
     this.gpsShieldEl = topBar.querySelector('.hud-slim-shield') as HTMLSpanElement;
     this.gpsZoneEl = topBar.querySelector('.hud-slim-zone') as HTMLSpanElement;
@@ -177,6 +192,11 @@ export class GameHUD {
       ev.stopPropagation();
       ev.preventDefault();
       this.callbacks.onDeployBoard?.();
+    });
+    this.itemChipBtn.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      this.callbacks.onUseItem?.();
     });
     this.musicBtnEl.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     this.musicBtnEl.addEventListener('click', (ev) => {
@@ -214,6 +234,33 @@ export class GameHUD {
     });
     this.rootEl.appendChild(this.rivalPromptBtn);
 
+    // ── 10-SECOND CONTINUE COUNTDOWN OVERLAY (Ready for Ad / Pay Option!) ───
+    this.continueOverlayEl = document.createElement('div');
+    this.continueOverlayEl.className = 'continue-overlay hidden';
+    this.continueOverlayEl.innerHTML = `
+      <div class="continue-card">
+        <div class="continue-kicker">CRASHED • CONTINUE?</div>
+        <div class="continue-reason" data-cont-reason>💥 DIRECT BARRIER CRASH!</div>
+        <div class="continue-timer display-font" data-cont-num>10</div>
+        <div class="continue-sub">Free Beta Continue (Ad / Pay Option Slot Ready)</div>
+        <div class="continue-actions">
+          <button type="button" class="results-btn primary" data-cont-act="accept">🔥 CONTINUE NOW</button>
+          <button type="button" class="results-btn" data-cont-act="decline">🏁 END RUN</button>
+        </div>
+      </div>
+    `;
+    this.continueNumEl = this.continueOverlayEl.querySelector('[data-cont-num]') as HTMLDivElement;
+    this.continueReasonEl = this.continueOverlayEl.querySelector('[data-cont-reason]') as HTMLDivElement;
+    this.continueOverlayEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-cont-act]');
+      if (!btn) return;
+      if (btn.dataset.contAct === 'accept') {
+        this.callbacks.onAcceptContinue?.();
+      } else if (btn.dataset.contAct === 'decline') {
+        this.callbacks.onDeclineContinue?.();
+      }
+    });
+
     // ── POST-RACE RESULTS OVERLAY ────────────────────────────────────────────
     this.resultsOverlayEl = document.createElement('div');
     this.resultsOverlayEl.className = 'results-overlay hidden';
@@ -237,6 +284,7 @@ export class GameHUD {
     });
 
     this.container.appendChild(this.rootEl);
+    this.container.appendChild(this.continueOverlayEl);
     this.container.appendChild(this.resultsOverlayEl);
   }
 
@@ -254,7 +302,20 @@ export class GameHUD {
     const slowMoVisual = snapshot.slowMoActive || snapshot.phase === 'win_slowmo';
     this.slowMoFxEl.classList.toggle('active', slowMoVisual);
 
-    // 2. Slim Top-Left: Place, Speed, Compact Board Chip
+    // 1b. 10-Second Continue Countdown Overlay
+    const showContinue = snapshot.phase === 'continue_prompt';
+    const contSec = Math.max(0, Math.ceil(snapshot.continueSecondsLeft ?? 10));
+    const contKey = showContinue ? `Y:${contSec}:${snapshot.continueReason}` : 'N';
+    if (contKey !== this.lastContinueKey) {
+      this.lastContinueKey = contKey;
+      this.continueOverlayEl.classList.toggle('hidden', !showContinue);
+      if (showContinue) {
+        this.continueNumEl.textContent = String(contSec);
+        this.continueReasonEl.textContent = snapshot.continueReason || '💥 OBSTACLE CRASH!';
+      }
+    }
+
+    // 2. Slim Top-Left: Place, Speed, Compact Board Chip, Item Chip, Chaser Warning
     const placeText = ordinalPlace(snapshot.place);
     if (placeText !== this.lastPlaceText) {
       this.lastPlaceText = placeText;
@@ -268,20 +329,29 @@ export class GameHUD {
     }
 
     const boardActive = Boolean(snapshot.boardActive);
+    const specialBoard = snapshot.specialBoardType ?? 'normal';
     const boardsCollected = Math.max(0, Math.min(333, Math.floor(snapshot.boardsCollected ?? 0)));
     const boardShieldReady = Boolean(snapshot.boardShieldReady);
     const boardTimeLeft = Math.max(0, snapshot.boardTimeLeft ?? 0);
     const boardMaxTime = Math.max(0.01, snapshot.boardMaxTime ?? 9);
     const boardKey = boardActive
-      ? `S:${boardTimeLeft.toFixed(1)}:${boardsCollected}:${boardShieldReady ? 1 : 0}`
+      ? `S:${specialBoard}:${boardTimeLeft.toFixed(1)}:${boardsCollected}:${boardShieldReady ? 1 : 0}`
       : `F:${boardsCollected}`;
     if (boardKey !== this.lastBoardKey) {
       this.lastBoardKey = boardKey;
       this.boardChipBtn.classList.toggle('active', boardActive);
       this.boardChipBtn.classList.toggle('ready', !boardActive && boardsCollected > 0);
       this.boardChipBtn.title = `Earned Surfboards: ${boardsCollected} / 333 • Double-tap to ride for 9s`;
+      const specialIcon =
+        specialBoard === 'jet'
+          ? '🚀'
+          : specialBoard === 'glide'
+            ? '🪂'
+            : specialBoard === 'speed'
+              ? '⚡'
+              : '🏄';
       this.boardChipTextEl.textContent = boardActive
-        ? `🏄 ${boardTimeLeft.toFixed(1)}s · ${boardsCollected}${boardShieldReady ? ' 🛡️' : ''}`
+        ? `${specialIcon} ${boardTimeLeft.toFixed(1)}s · ${boardsCollected}${boardShieldReady ? ' 🛡️' : ''}`
         : `🪧 ${boardsCollected}/333`;
     }
     const boardPct = boardActive
@@ -290,6 +360,32 @@ export class GameHUD {
     if (boardPct !== this.lastBoardPct) {
       this.lastBoardPct = boardPct;
       this.boardChipBarEl.style.width = `${boardPct}%`;
+    }
+
+    const item = snapshot.heldItem;
+    const itemKey = item ? `${item.type}:${item.action}` : 'none';
+    if (itemKey !== this.lastItemKey) {
+      this.lastItemKey = itemKey;
+      if (item) {
+        this.itemChipBtn.textContent = `${item.emoji} ${item.action} [X]`;
+        this.itemChipBtn.classList.remove('hidden');
+      } else {
+        this.itemChipBtn.classList.add('hidden');
+      }
+    }
+
+    const chaser = snapshot.chaserActive;
+    const stumbleSec = Math.max(0, snapshot.stumbleWindowLeft ?? 0);
+    const chaserKey = chaser && stumbleSec > 0 ? `${chaser}:${stumbleSec.toFixed(1)}` : 'none';
+    if (chaserKey !== this.lastChaserKey) {
+      this.lastChaserKey = chaserKey;
+      if (chaser && stumbleSec > 0) {
+        const icon = chaser === 'police' ? '🚓' : chaser === 'dog' ? '🐕' : '🐉';
+        this.chaserChipEl.textContent = `${icon} ${stumbleSec.toFixed(1)}s`;
+        this.chaserChipEl.classList.remove('hidden');
+      } else {
+        this.chaserChipEl.classList.add('hidden');
+      }
     }
 
     // 3. Slim Center GPS Progress Bar
@@ -476,6 +572,7 @@ export class GameHUD {
 
   public dispose(): void {
     this.rootEl.remove();
+    this.continueOverlayEl.remove();
     this.resultsOverlayEl.remove();
   }
 }

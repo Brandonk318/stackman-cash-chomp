@@ -19,6 +19,11 @@ import {
 import { gameStore } from './data/store';
 import { audioEngine } from './engine/AudioEngine';
 import { GameEngine } from './engine/GameEngine';
+import {
+  multiplayerManager,
+  type MultiplayerMember,
+  type MultiplayerSnapshot,
+} from './engine/MultiplayerManager';
 import { GameHUD } from './ui/GameHUD';
 import { CashChompMiniGame } from './ui/CashChompMiniGame';
 import { ReplayOverlay } from './ui/ReplayOverlay';
@@ -70,6 +75,9 @@ class NeonPegmanApp {
   private topNavEl!: HTMLElement;
   private stageEl!: HTMLElement;
   private navTabButtons = new Map<AppView, HTMLButtonElement>();
+  private mpOpenBtn!: HTMLButtonElement;
+  private mpModalEl!: HTMLDivElement;
+  private mpCopyNotice = '';
   private replayCountBadgeEl!: HTMLSpanElement;
   private cashPillEl!: HTMLSpanElement;
   private statesPillEl!: HTMLSpanElement;
@@ -96,6 +104,7 @@ class NeonPegmanApp {
     gameStore.subscribe((state) => {
       this.syncNavStats(state);
       this.syncAudioSettings(state);
+      multiplayerManager.updateLocalEquipped(state.equipped);
       if (this.activeView === 'map' && this.worldMap) {
         this.worldMap.update({
           records: state.records,
@@ -117,8 +126,23 @@ class NeonPegmanApp {
       }
     });
 
+    multiplayerManager.subscribe((snap) => {
+      this.renderMultiplayerModal(snap);
+      const count = snap.members.length;
+      this.mpOpenBtn.textContent =
+        snap.roomCode && count > 0 ? `🌐 LIVE (${count})` : '🌐 PLAY LIVE';
+      this.mpOpenBtn.classList.toggle('active', Boolean(snap.roomCode));
+    });
+
+    multiplayerManager.onRaceStart((raceId, members) => {
+      this.mpModalEl.classList.add('hidden');
+      const stop = getRaceById(raceId);
+      this.startRaceView(stop, members);
+    });
+
     this.syncNavStats(gameStore.getState());
     this.switchView('map');
+    this.checkUrlMultiplayerInvite();
   }
 
   private buildShell(): void {
@@ -153,6 +177,9 @@ class NeonPegmanApp {
           <span>🎬</span> <span>REPLAYS</span>
           <span class="tab-badge hidden" data-replay-badge>0</span>
         </button>
+        <button type="button" class="nav-tab nav-tab-mp" data-mp-open title="Host or Join Live Shared-Link Multiplayer">
+          🌐 PLAY LIVE
+        </button>
       </nav>
 
       <div class="nav-stats">
@@ -181,6 +208,13 @@ class NeonPegmanApp {
         audioEngine.playUiClick();
         this.switchView(view);
       });
+    });
+
+    this.mpOpenBtn = this.topNavEl.querySelector('[data-mp-open]') as HTMLButtonElement;
+    this.mpOpenBtn.addEventListener('click', () => {
+      this.ensureAudioUnlocked();
+      audioEngine.playUiClick();
+      this.openMultiplayerModal();
     });
 
     this.replayCountBadgeEl = this.topNavEl.querySelector('[data-replay-badge]') as HTMLSpanElement;
@@ -219,8 +253,18 @@ class NeonPegmanApp {
     this.stageEl = document.createElement('main');
     this.stageEl.className = 'app-stage';
 
+    // ── SHARED-LINK LIVE MULTIPLAYER MODAL ───────────────────────────────────
+    this.mpModalEl = document.createElement('div');
+    this.mpModalEl.className = 'mp-modal-overlay hidden';
+    this.mpModalEl.addEventListener('click', (ev) => {
+      if (ev.target === this.mpModalEl) {
+        this.mpModalEl.classList.add('hidden');
+      }
+    });
+
     this.root.appendChild(this.topNavEl);
     this.root.appendChild(this.stageEl);
+    this.root.appendChild(this.mpModalEl);
   }
 
   private bindGlobalEvents(): void {
@@ -725,7 +769,7 @@ class NeonPegmanApp {
   // 5. FULL-SCREEN 3D RACE VIEW
   // =========================================================================
 
-  private startRaceView(stop: RouteStop): void {
+  private startRaceView(stop: RouteStop, remoteMembers?: MultiplayerMember[]): void {
     this.teardownCurrentView();
     this.activeView = 'race';
     this.activeRaceStop = stop;
@@ -784,6 +828,9 @@ class NeonPegmanApp {
       },
       onJump: () => this.gameEngine?.triggerJump(),
       onDeployBoard: () => this.gameEngine?.triggerBoardDeploy(),
+      onUseItem: () => this.gameEngine?.triggerUseItem(),
+      onAcceptContinue: () => this.gameEngine?.acceptContinue(),
+      onDeclineContinue: () => this.gameEngine?.declineContinue(),
       onTrickDir: (dir) => this.gameEngine?.triggerTrickDir(dir),
       onShortcut: (key) => this.gameEngine?.triggerShortcut(key),
       onSnatch: () => this.gameEngine?.triggerSnatch(),
@@ -815,7 +862,7 @@ class NeonPegmanApp {
       },
       onRestartRun: () => {
         audioEngine.playUiClick();
-        this.startRaceView(this.activeRaceStop);
+        this.startRaceView(this.activeRaceStop, remoteMembers);
       },
     });
 
@@ -844,7 +891,7 @@ class NeonPegmanApp {
       if (act === 'resume') {
         this.toggleRacePause(false);
       } else if (act === 'restart') {
-        this.startRaceView(this.activeRaceStop);
+        this.startRaceView(this.activeRaceStop, remoteMembers);
       } else if (act === 'workshop') {
         this.switchView('workshop');
       } else if (act === 'map') {
@@ -859,7 +906,161 @@ class NeonPegmanApp {
       audioEngine.startMusic();
     }
 
-    this.gameEngine.startRun(stop, state.equipped, state.settings.bloomEnabled);
+    const activeMembers =
+      remoteMembers ??
+      (multiplayerManager.isActiveSession() ? multiplayerManager.getSnapshot().members : undefined);
+    this.gameEngine.startRun(stop, state.equipped, state.settings.bloomEnabled, activeMembers);
+  }
+
+  // =========================================================================
+  // 5b. SHARED-LINK LIVE MULTIPLAYER LOBBY (WebRTC P2P + Multi-Tab Sync!)
+  // =========================================================================
+
+  private checkUrlMultiplayerInvite(): void {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const room = params.get('room');
+      const race = params.get('race');
+      if (room && room.trim().length >= 3) {
+        const state = gameStore.getState();
+        multiplayerManager.joinRoom(room, race, state.equipped);
+        this.openMultiplayerModal();
+      }
+    } catch {
+      // Ignore URL parse errors
+    }
+  }
+
+  private openMultiplayerModal(): void {
+    this.mpModalEl.classList.remove('hidden');
+    this.renderMultiplayerModal(multiplayerManager.getSnapshot());
+  }
+
+  private renderMultiplayerModal(snap: MultiplayerSnapshot): void {
+    const state = gameStore.getState();
+    const currentRace = getRaceById(
+      snap.raceId ?? makeRaceId(state.currentStopId, state.activeCategoryId)
+    );
+    const inRoom = Boolean(snap.roomCode);
+
+    const rosterHtml = snap.members
+      .map(
+        (m) => `
+          <div class="mp-member-row">
+            <span class="mp-member-name">${m.isHost ? '👑' : '🔥'} ${escapeHtml(m.name)}</span>
+            <span class="mp-member-tag">${m.playerId === snap.localPlayerId ? 'YOU' : m.isHost ? 'HOST' : 'LIVE PEER'}</span>
+          </div>
+        `
+      )
+      .join('');
+
+    this.mpModalEl.innerHTML = `
+      <div class="mp-card glass-panel">
+        <div class="mp-header">
+          <div>
+            <div class="results-kicker mono">🌐 SHARED-LINK LIVE MULTIPLAYER</div>
+            <h2 class="display-font mp-title">RACE FRIENDS VIA LINK</h2>
+          </div>
+          <button type="button" class="mp-close-btn" data-mp-act="close" aria-label="Close">✕</button>
+        </div>
+
+        <div class="mp-name-row">
+          <label class="mp-label">YOUR RACER NAME</label>
+          <input type="text" class="mp-input" maxlength="14" value="${escapeHtml(snap.localPlayerName)}" data-mp-name />
+        </div>
+
+        ${
+          !inRoom
+            ? `
+          <div class="mp-box">
+            <div class="mp-box-title">HOST A LIVE ROOM</div>
+            <div class="mp-box-sub">Selected Track: <strong>#${currentRace.raceNumber ?? 1} ${escapeHtml(currentRace.city)}, ${escapeHtml(currentRace.code)}</strong> (${escapeHtml(currentRace.categoryName ?? 'Sunset')})</div>
+            <button type="button" class="results-btn primary results-btn-wide" data-mp-act="host">🚀 CREATE SHAREABLE RACE LINK</button>
+          </div>
+
+          <div class="mp-divider">OR JOIN A FRIEND'S ROOM CODE</div>
+
+          <div class="mp-join-row">
+            <input type="text" class="mp-input mono" placeholder="BLAZE-XXXX" data-mp-code />
+            <button type="button" class="results-btn" data-mp-act="join">🔗 JOIN</button>
+          </div>
+        `
+            : `
+          <div class="mp-box active">
+            <div class="mp-room-head">
+              <span class="mp-room-pill mono">ROOM: ${escapeHtml(snap.roomCode ?? '')}</span>
+              <span class="mp-status-pill">${snap.isHost ? 'HOSTING LIVE' : snap.status === 'joined' ? 'CONNECTED' : 'CONNECTING...'}</span>
+            </div>
+            <div class="mp-box-sub">Track: <strong>#${currentRace.raceNumber ?? 1} ${escapeHtml(currentRace.city)}, ${escapeHtml(currentRace.code)}</strong></div>
+
+            <div class="mp-share-row">
+              <input type="text" readonly class="mp-input mono" value="${escapeHtml(snap.shareUrl)}" data-mp-url />
+              <button type="button" class="results-btn" data-mp-act="copy">${this.mpCopyNotice ? '✅ COPIED!' : '📋 COPY LINK'}</button>
+            </div>
+
+            <div class="mp-roster">
+              <div class="mp-label">CONNECTED RACERS (${snap.members.length} / 4)</div>
+              ${rosterHtml || '<div class="mp-box-sub">Waiting for friends to open your shared link...</div>'}
+            </div>
+
+            ${snap.errorMessage ? `<div class="mp-note">${escapeHtml(snap.errorMessage)}</div>` : ''}
+
+            <div class="mp-actions">
+              ${
+                snap.isHost
+                  ? `<button type="button" class="results-btn primary results-btn-wide" data-mp-act="start">🔥 START LIVE RACE FOR ALL</button>`
+                  : `<div class="mp-waiting-pill">⏳ Waiting for Host to start the race...</div>`
+              }
+              <button type="button" class="results-btn" data-mp-act="leave">🚪 LEAVE ROOM</button>
+            </div>
+          </div>
+        `
+        }
+      </div>
+    `;
+
+    const nameInput = this.mpModalEl.querySelector<HTMLInputElement>('[data-mp-name]');
+    nameInput?.addEventListener('change', () => {
+      multiplayerManager.setLocalPlayerName(nameInput.value);
+    });
+
+    this.mpModalEl.querySelectorAll<HTMLButtonElement>('[data-mp-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audioEngine.playUiClick();
+        const act = btn.dataset.mpAct;
+        if (act === 'close') {
+          this.mpModalEl.classList.add('hidden');
+        } else if (act === 'host') {
+          if (nameInput) multiplayerManager.setLocalPlayerName(nameInput.value);
+          const raceId = makeRaceId(state.currentStopId, state.activeCategoryId);
+          multiplayerManager.hostRoom(raceId, gameStore.getState().equipped);
+        } else if (act === 'join') {
+          if (nameInput) multiplayerManager.setLocalPlayerName(nameInput.value);
+          const codeInput = this.mpModalEl.querySelector<HTMLInputElement>('[data-mp-code]');
+          if (codeInput && codeInput.value.trim()) {
+            multiplayerManager.joinRoom(codeInput.value.trim(), null, gameStore.getState().equipped);
+          }
+        } else if (act === 'copy') {
+          const urlInput = this.mpModalEl.querySelector<HTMLInputElement>('[data-mp-url]');
+          const url = urlInput?.value || snap.shareUrl;
+          navigator.clipboard?.writeText(url).catch(() => {
+            urlInput?.select();
+          });
+          this.mpCopyNotice = 'COPIED';
+          this.renderMultiplayerModal(multiplayerManager.getSnapshot());
+          window.setTimeout(() => {
+            this.mpCopyNotice = '';
+            if (!this.mpModalEl.classList.contains('hidden')) {
+              this.renderMultiplayerModal(multiplayerManager.getSnapshot());
+            }
+          }, 1800);
+        } else if (act === 'start') {
+          multiplayerManager.startMultiplayerRace();
+        } else if (act === 'leave') {
+          multiplayerManager.leaveRoom();
+        }
+      });
+    });
   }
 
   private toggleRacePause(forceState?: boolean): void {

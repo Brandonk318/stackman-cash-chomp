@@ -29,7 +29,17 @@ export interface PegmanAnimState {
   speedRatio: number;
   leanX: number;
   airborne: boolean;
-  animType: TrickAnimType | 'run' | 'surf' | 'crouch' | 'board_deploy' | 'win_dance' | 'bail';
+  animType:
+    | TrickAnimType
+    | 'run'
+    | 'surf'
+    | 'crouch'
+    | 'roll'
+    | 'slide_front'
+    | 'slide_back'
+    | 'board_deploy'
+    | 'win_dance'
+    | 'bail';
   animProgress: number;
   flameBoost: number;
   isWinning?: boolean;
@@ -1871,7 +1881,7 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
       }
 
       case 'crouch': {
-        // Low aerodynamic nitro tuck (works cleanly both on surfboard and on-foot sprint-duck!)
+        // Low aerodynamic nitro tuck (used on starting grid & quick duck)
         boardGroup.rotation.z = carveRoll * 0.8;
         pelvis.rotation.y = wantBoard ? -0.28 : -leanX * 0.12;
         pelvis.position.y = -0.44;
@@ -1886,6 +1896,75 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
         leftArm.forearm.rotation.x = -0.6;
         rightArm.shoulder.rotation.set(0.85, 0, 0.45);
         rightArm.forearm.rotation.x = -0.6;
+        break;
+      }
+
+      case 'roll': {
+        // Dynamic on-foot forward tuck-and-roll somersault for ducking underneath barriers & beams!
+        const rollAngle = -p * Math.PI * 2;
+        bodyRoot.position.y = 0.06;
+        centerPivot.position.y = 0.50;
+        centerPivot.rotation.set(rollAngle, 0, carveRoll * 0.45);
+        pelvis.position.y = -0.18;
+        torso.rotation.x = -0.78;
+        headGroup.rotation.x = -0.45;
+        leftLeg.hip.rotation.set(-1.35, 0, -0.14);
+        leftLeg.knee.rotation.x = 1.95;
+        rightLeg.hip.rotation.set(-1.35, 0, 0.14);
+        rightLeg.knee.rotation.x = 1.95;
+        leftArm.shoulder.rotation.set(-1.25, 0, -0.35);
+        leftArm.forearm.rotation.x = -1.15;
+        rightArm.shoulder.rotation.set(-1.25, 0, 0.35);
+        rightArm.forearm.rotation.x = -1.15;
+        whipFactor = 0.65;
+        break;
+      }
+
+      case 'slide_front': {
+        // Low FRONT-DOWN Traffic-Sign Board nose-slide! Pegman drops low leaning forward over nose with hand skimming road!
+        const slideEase = Math.min(1, Math.sin(Math.min(1, p) * Math.PI) * 1.4 + 0.35);
+        boardGroup.position.y = 0.14;
+        boardGroup.rotation.set(-0.24 * slideEase, 0.56 * slideEase, -0.22 * slideEase + carveRoll * 0.5);
+        bodyRoot.position.y = 0.18;
+        pelvis.position.y = -0.48;
+        pelvis.rotation.set(-0.28 * slideEase, -0.52 * slideEase, -0.18 * slideEase);
+        torso.rotation.set(-0.92 * slideEase, 0.25 * slideEase, -0.14 * slideEase);
+        headGroup.rotation.set(0.62 * slideEase, 0.32 * slideEase, 0);
+        // Deep front-weighted surf crouch
+        leftLeg.hip.rotation.set(-1.15, 0, -0.26);
+        leftLeg.knee.rotation.x = 1.65;
+        rightLeg.hip.rotation.set(-0.42, 0, 0.28);
+        rightLeg.knee.rotation.x = 1.25;
+        // Front hand reaches forward low to skim asphalt, back arm extends for balance
+        leftArm.shoulder.rotation.set(-1.15, 0, -0.42);
+        leftArm.forearm.rotation.x = -0.35;
+        rightArm.shoulder.rotation.set(0.85, 0, 0.92);
+        rightArm.forearm.rotation.x = -0.25;
+        whipFactor = 0.45;
+        break;
+      }
+
+      case 'slide_back': {
+        // Low BACK-DOWN Traffic-Sign Board layback power-slide! Pegman drops flat leaning backward with tail down & nose up!
+        const slideEase = Math.min(1, Math.sin(Math.min(1, p) * Math.PI) * 1.4 + 0.35);
+        boardGroup.position.y = 0.15;
+        boardGroup.rotation.set(0.26 * slideEase, -0.62 * slideEase, 0.24 * slideEase + carveRoll * 0.5);
+        bodyRoot.position.y = 0.16;
+        pelvis.position.y = -0.50;
+        pelvis.rotation.set(0.32 * slideEase, 0.58 * slideEase, 0.2 * slideEase);
+        torso.rotation.set(0.84 * slideEase, -0.3 * slideEase, 0.16 * slideEase);
+        headGroup.rotation.set(-0.48 * slideEase, -0.32 * slideEase, 0);
+        // Extended front leg pushing nose forward, bent back knee dropping low
+        leftLeg.hip.rotation.set(-0.52, 0, -0.32);
+        leftLeg.knee.rotation.x = 0.72;
+        rightLeg.hip.rotation.set(-1.15, 0, 0.24);
+        rightLeg.knee.rotation.x = 1.72;
+        // Trailing hand drags low off the tail, front arm stretches up-forward for style!
+        leftArm.shoulder.rotation.set(-0.85, 0, -0.95);
+        leftArm.forearm.rotation.x = -0.3;
+        rightArm.shoulder.rotation.set(1.05, 0, 0.58);
+        rightArm.forearm.rotation.x = -0.2;
+        whipFactor = 0.5;
         break;
       }
 
@@ -3969,4 +4048,486 @@ export function createRabidFanRig(seed: number): RabidFanRig {
   };
 
   return { group, update };
+}
+
+// ============================================================================
+// Same-Lane Throw & Drop Gadget Meshes + Live Multiplayer Nameplate
+// ============================================================================
+
+export function createTrackItemPickupMesh(
+  type: 'shock_sign' | 'traffic_cone' | 'oil_slick'
+): THREE.Group {
+  const group = new THREE.Group();
+  const colorHex =
+    type === 'shock_sign' ? 0x00f5ff : type === 'traffic_cone' ? 0xff6b00 : 0xd946ef;
+  const accentHex =
+    type === 'shock_sign' ? 0xffe600 : type === 'traffic_cone' ? 0xffffff : 0x39ff14;
+
+  // Translucent glowing holographic item cube
+  const cube = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.68, 0),
+    new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: 0.72,
+      roughness: 0.16,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.86,
+    })
+  );
+  cube.position.y = 1.25;
+  group.add(cube);
+
+  // Spinning outer neon orbit ring
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.95, 0.05, 8, 22),
+    new THREE.MeshBasicMaterial({ color: accentHex })
+  );
+  ring.position.y = 1.25;
+  group.add(ring);
+
+  // Ground beacon pad so item pickups are super clear from down the highway!
+  const pad = new THREE.Mesh(
+    new THREE.RingGeometry(0.55, 0.9, 18),
+    new THREE.MeshBasicMaterial({
+      color: colorHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.55,
+    })
+  );
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.y = 0.05;
+  group.add(pad);
+
+  group.userData = { cube, ring };
+  return group;
+}
+
+export function createThrownProjectileMesh(): THREE.Group {
+  // High-speed spinning neon Shock-Sign disc thrown straight down the lane!
+  const group = new THREE.Group();
+
+  const disc = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.62, 0.62, 0.12, 8),
+    new THREE.MeshStandardMaterial({
+      color: 0x00f5ff,
+      emissive: 0x00f5ff,
+      emissiveIntensity: 1.1,
+      roughness: 0.15,
+      metalness: 0.6,
+    })
+  );
+  group.add(disc);
+
+  const boltRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.74, 0.065, 8, 18),
+    new THREE.MeshBasicMaterial({ color: 0xffe600 })
+  );
+  boltRing.rotation.x = Math.PI / 2;
+  group.add(boltRing);
+
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.32, 0),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  );
+  core.position.y = 0.14;
+  group.add(core);
+
+  return group;
+}
+
+export function createDroppedHazardMesh(type: 'traffic_cone' | 'oil_slick'): THREE.Group {
+  const group = new THREE.Group();
+
+  if (type === 'traffic_cone') {
+    // Cluster of 3 glowing neon highway traffic cones blocking that single lane!
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2436,
+      roughness: 0.6,
+    });
+    const coneMat = new THREE.MeshStandardMaterial({
+      color: 0xff5a00,
+      emissive: 0xff4500,
+      emissiveIntensity: 0.72,
+      roughness: 0.25,
+    });
+    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    const offsets: Array<[number, number]> = [
+      [-0.65, 0.15],
+      [0, -0.25],
+      [0.65, 0.15],
+    ];
+    for (const [ox, oz] of offsets) {
+      const c = new THREE.Group();
+      c.position.set(ox, 0, oz);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.46), baseMat);
+      base.position.y = 0.04;
+      c.add(base);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.85, 10), coneMat);
+      cone.position.y = 0.48;
+      c.add(cone);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.145, 0.16, 10), stripeMat);
+      band.position.y = 0.54;
+      c.add(band);
+      group.add(c);
+    }
+  } else {
+    // Shimmering neon iridescent Oil Slick puddle in that single lane!
+    const slick = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.38, 1.45, 0.05, 18),
+      new THREE.MeshStandardMaterial({
+        color: 0x1a0b2e,
+        emissive: 0xd946ef,
+        emissiveIntensity: 0.68,
+        metalness: 0.92,
+        roughness: 0.08,
+      })
+    );
+    slick.position.y = 0.03;
+    group.add(slick);
+
+    const innerRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.65, 1.12, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x39ff14,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72,
+      })
+    );
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.065;
+    group.add(innerRing);
+  }
+
+  return group;
+}
+
+export function createPlayerNameTagSprite(name: string, accentHex = '#00f5ff'): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 64);
+    ctx.fillStyle = 'rgba(7, 11, 24, 0.82)';
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(10, 10, 236, 44, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 24px "Outfit", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const clean = name.slice(0, 14).toUpperCase();
+    ctx.fillText(clean, 128, 33);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(2.5, 0.62, 1);
+  return sprite;
+}
+
+export function createBoardBadgeSprite(label: string, accentHex = '#00ff88'): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 96);
+    ctx.fillStyle = 'rgba(7, 11, 24, 0.88)';
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.roundRect(12, 14, 232, 68, 22);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accentHex;
+    ctx.font = '900 32px "Outfit", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 49);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(2.2, 0.82, 1);
+  return sprite;
+}
+
+export interface ChaserRig {
+  type: 'police' | 'dog' | 'dragon';
+  group: THREE.Group;
+  update: (time: number) => void;
+}
+
+export function createChaserRig(type: 'police' | 'dog' | 'dragon'): ChaserRig {
+  const group = new THREE.Group();
+
+  if (type === 'police') {
+    // 🚓 NEON POLICE INTERCEPTOR CRUISER with flashing red & blue siren lightbars!
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x0b1020, metalness: 0.72, roughness: 0.25 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.35, roughness: 0.3 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.65, 4.2), bodyMat);
+    chassis.position.y = 0.58;
+    group.add(chassis);
+
+    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.42, 1.85), whiteMat);
+    doorPanel.position.set(0, 0.62, 0.05);
+    group.add(doorPanel);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.58, 1.9), whiteMat);
+    cabin.position.set(0, 1.15, 0.2);
+    group.add(cabin);
+
+    const windshield = new THREE.Mesh(
+      new THREE.BoxGeometry(1.64, 0.42, 1.98),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x00f0ff, emissiveIntensity: 0.35 })
+    );
+    windshield.position.set(0, 1.16, 0.2);
+    group.add(windshield);
+
+    const redMat = new THREE.MeshBasicMaterial({ color: 0xff1e42 });
+    const blueMat = new THREE.MeshBasicMaterial({ color: 0x00a2ff });
+    const sirenRed = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.2, 0.3), redMat);
+    sirenRed.position.set(-0.42, 1.54, 0.15);
+    group.add(sirenRed);
+    const sirenBlue = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.2, 0.3), blueMat);
+    sirenBlue.position.set(0.42, 1.54, 0.15);
+    group.add(sirenBlue);
+
+    const sirenLight = new THREE.PointLight(0xff1e42, 3.2, 14);
+    sirenLight.position.set(0, 2.2, -0.5);
+    group.add(sirenLight);
+
+    // Headlights aiming forward (-Z)
+    const headMat = new THREE.MeshBasicMaterial({ color: 0xfff7b2 });
+    for (const s of [-0.72, 0.72]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.1), headMat);
+      hl.position.set(s, 0.65, -2.12);
+      group.add(hl);
+    }
+
+    const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    for (const wx of [-1.06, 1.06]) {
+      for (const wz of [-1.32, 1.32]) {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.position.set(wx, 0.36, wz);
+        group.add(w);
+      }
+    }
+
+    const badge = createPlayerNameTagSprite('🚓 POLICE CHASE!', '#ff1e42');
+    badge.position.set(0, 2.45, 0);
+    group.add(badge);
+
+    return {
+      type,
+      group,
+      update: (time: number) => {
+        const flip = Math.floor(time * 12) % 2 === 0;
+        redMat.color.setHex(flip ? 0xff1e42 : 0x4a0415);
+        blueMat.color.setHex(flip ? 0x06204a : 0x00b4ff);
+        sirenLight.color.setHex(flip ? 0xff1e42 : 0x00b4ff);
+        chassis.position.y = 0.58 + Math.sin(time * 18) * 0.035;
+      },
+    };
+  }
+
+  if (type === 'dog') {
+    // 🐕 CYBER GUARD DOG sprinting furiously right behind Pegman!
+    const furMat = new THREE.MeshStandardMaterial({ color: 0x9a4c18, roughness: 0.45 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x261409, roughness: 0.4 });
+    const collarMat = new THREE.MeshBasicMaterial({ color: 0xff2e93 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffe600 });
+
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.95, 8, 12), furMat);
+    body.rotation.x = Math.PI / 2;
+    body.position.set(0, 0.78, 0);
+    group.add(body);
+
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.055, 8, 16), collarMat);
+    collar.position.set(0, 0.88, -0.52);
+    group.add(collar);
+
+    const head = new THREE.Group();
+    head.position.set(0, 1.05, -0.78);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), furMat);
+    head.add(skull);
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.38), darkMat);
+    snout.position.set(0, -0.06, -0.28);
+    head.add(snout);
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 6), darkMat);
+      ear.position.set(s * 0.22, 0.26, 0.04);
+      ear.rotation.z = -s * 0.24;
+      head.add(ear);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), eyeMat);
+      eye.position.set(s * 0.13, 0.08, -0.26);
+      head.add(eye);
+    }
+    group.add(head);
+
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.55, 6), furMat);
+    tail.position.set(0, 1.0, 0.72);
+    tail.rotation.x = 0.65;
+    group.add(tail);
+
+    const legs: THREE.Mesh[] = [];
+    const legGeo = new THREE.CapsuleGeometry(0.095, 0.48, 6, 8);
+    for (const [lx, lz] of [
+      [-0.24, -0.42],
+      [0.24, -0.42],
+      [-0.24, 0.42],
+      [0.24, 0.42],
+    ]) {
+      const leg = new THREE.Mesh(legGeo, darkMat);
+      leg.position.set(lx, 0.36, lz);
+      group.add(leg);
+      legs.push(leg);
+    }
+
+    const badge = createPlayerNameTagSprite('🐕 GUARD DOG!', '#ffbe0b');
+    badge.position.set(0, 2.05, -0.2);
+    group.add(badge);
+
+    return {
+      type,
+      group,
+      update: (time: number) => {
+        const run = time * 18;
+        legs[0].rotation.x = Math.sin(run) * 0.9;
+        legs[1].rotation.x = Math.sin(run + 0.5) * 0.9;
+        legs[2].rotation.x = -Math.sin(run) * 0.9;
+        legs[3].rotation.x = -Math.sin(run + 0.5) * 0.9;
+        body.position.y = 0.78 + Math.abs(Math.sin(run)) * 0.14;
+        head.position.y = 1.05 + Math.abs(Math.sin(run)) * 0.14;
+        tail.rotation.z = Math.sin(time * 20) * 0.45;
+      },
+    };
+  }
+
+  // 🐉 FIRE-BREATHING NEON DRAGON swooping & blasting fire behind Pegman!
+  const scaleMat = new THREE.MeshStandardMaterial({
+    color: 0x16a34a,
+    emissive: 0x064e3b,
+    emissiveIntensity: 0.45,
+    roughness: 0.3,
+    metalness: 0.35,
+  });
+  const bellyMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.35,
+  });
+  const wingMat = new THREE.MeshStandardMaterial({
+    color: 0xff2e93,
+    emissive: 0xff0055,
+    emissiveIntensity: 0.55,
+    side: THREE.DoubleSide,
+  });
+
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.35, 8, 12), scaleMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.set(0, 2.05, 0);
+  group.add(body);
+
+  const head = new THREE.Group();
+  head.position.set(0, 2.35, -1.15);
+  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.52, 0.95), scaleMat);
+  head.add(skull);
+  const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 0.8), bellyMat);
+  jaw.position.set(0, -0.26, -0.1);
+  jaw.rotation.x = 0.25;
+  head.add(jaw);
+
+  for (const s of [-1, 1]) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.52, 6), bellyMat);
+    horn.position.set(s * 0.22, 0.38, 0.28);
+    horn.rotation.x = 0.65;
+    head.add(horn);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffe600 }));
+    eye.position.set(s * 0.28, 0.1, -0.25);
+    head.add(eye);
+  }
+
+  // Roaring Flame Breath Cone blasting forward (-Z)!
+  const fireBreath = new THREE.Mesh(
+    new THREE.ConeGeometry(0.65, 2.8, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0xff6a00,
+      transparent: true,
+      opacity: 0.78,
+    })
+  );
+  fireBreath.rotation.x = Math.PI / 2;
+  fireBreath.position.set(0, -0.12, -1.85);
+  head.add(fireBreath);
+
+  const fireInner = new THREE.Mesh(
+    new THREE.ConeGeometry(0.36, 2.2, 10),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe600,
+      transparent: true,
+      opacity: 0.9,
+    })
+  );
+  fireInner.rotation.x = Math.PI / 2;
+  fireInner.position.set(0, -0.12, -1.6);
+  head.add(fireInner);
+  group.add(head);
+
+  const fireLight = new THREE.PointLight(0xff5500, 3.6, 15);
+  fireLight.position.set(0, 2.2, -2.5);
+  group.add(fireLight);
+
+  // Flapping Neon Wings
+  const wingGeo = new THREE.PlaneGeometry(2.3, 1.35);
+  const leftWingPivot = new THREE.Group();
+  leftWingPivot.position.set(-0.42, 2.25, -0.1);
+  const lw = new THREE.Mesh(wingGeo, wingMat);
+  lw.position.set(-1.15, 0, 0);
+  lw.rotation.x = -Math.PI * 0.35;
+  leftWingPivot.add(lw);
+  group.add(leftWingPivot);
+
+  const rightWingPivot = new THREE.Group();
+  rightWingPivot.position.set(0.42, 2.25, -0.1);
+  const rw = new THREE.Mesh(wingGeo, wingMat);
+  rw.position.set(1.15, 0, 0);
+  rw.rotation.x = -Math.PI * 0.35;
+  rightWingPivot.add(rw);
+  group.add(rightWingPivot);
+
+  const badge = createPlayerNameTagSprite('🐉 FIRE DRAGON!', '#ff6a00');
+  badge.position.set(0, 3.55, -0.2);
+  group.add(badge);
+
+  return {
+    type,
+    group,
+    update: (time: number) => {
+      const flap = Math.sin(time * 10);
+      leftWingPivot.rotation.z = flap * 0.65;
+      rightWingPivot.rotation.z = -flap * 0.65;
+      group.position.y = Math.sin(time * 5) * 0.25;
+      const firePulse = 0.85 + Math.sin(time * 24) * 0.22;
+      fireBreath.scale.set(firePulse, 1 + Math.cos(time * 20) * 0.18, firePulse);
+      fireInner.scale.set(firePulse * 0.95, 1 + Math.sin(time * 26) * 0.15, firePulse * 0.95);
+      fireLight.intensity = 3.0 + Math.sin(time * 24) * 0.9;
+    },
+  };
 }

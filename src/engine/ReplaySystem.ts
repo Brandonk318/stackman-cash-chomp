@@ -75,6 +75,9 @@ function scoreHighlightFrame(frame: ReplayFrame): number {
     frame.animType !== 'run' &&
     frame.animType !== 'surf' &&
     frame.animType !== 'crouch' &&
+    frame.animType !== 'roll' &&
+    frame.animType !== 'slide_front' &&
+    frame.animType !== 'slide_back' &&
     frame.animType !== 'board_deploy' &&
     frame.animType !== 'bail' &&
     frame.animType !== 'win_dance'
