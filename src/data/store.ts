@@ -32,6 +32,7 @@ const REPLAY_STORAGE_KEY = 'neon_pegman_route_blaze_replays_v1';
 const MAX_MEMORY_REPLAYS = 10;
 const MAX_PERSISTED_REPLAYS = 3;
 const MAX_REPLAY_STORAGE_CHARS = 1_200_000;
+export const MAX_SURFBOARD_STOCK = 333;
 
 export type GearCategory = 'body' | 'hair' | 'shades' | 'jacket' | 'board' | 'crew';
 export type SettingKey = keyof PlayerSaveData['settings'];
@@ -41,6 +42,7 @@ function createDefaultSaveData(): PlayerSaveData {
   return {
     cash: 1200,
     totalScore: 0,
+    surfboardStock: 0,
     currentStopId: 'FL',
     activeTourId: 'all_50_usa',
     activeCategoryId: 'sunset_cruiser',
@@ -174,6 +176,10 @@ export class GameStore {
           typeof parsed.totalScore === 'number' && Number.isFinite(parsed.totalScore)
             ? parsed.totalScore
             : defaults.totalScore,
+        surfboardStock:
+          typeof parsed.surfboardStock === 'number' && Number.isFinite(parsed.surfboardStock)
+            ? Math.max(0, Math.min(MAX_SURFBOARD_STOCK, Math.floor(parsed.surfboardStock)))
+            : defaults.surfboardStock,
         currentStopId: validCurrentStop,
         activeTourId:
           typeof parsed.activeTourId === 'string' && validTourIds.has(parsed.activeTourId)
@@ -613,6 +619,31 @@ export class GameStore {
       if (this.state.records[raceId]?.completed) completed++;
     }
     return { completed, total };
+  }
+
+  getSurfboardStock(): number {
+    return Math.max(0, Math.min(MAX_SURFBOARD_STOCK, Math.floor(this.state.surfboardStock || 0)));
+  }
+
+  addSurfboards(amount: number): number {
+    const safeAdd = Math.max(0, Math.floor(amount));
+    const current = this.getSurfboardStock();
+    const next = Math.min(MAX_SURFBOARD_STOCK, current + safeAdd);
+    if (next !== current) {
+      this.state.surfboardStock = next;
+      this.saveState();
+      this.notify();
+    }
+    return next;
+  }
+
+  consumeSurfboard(): boolean {
+    const current = this.getSurfboardStock();
+    if (current <= 0) return false;
+    this.state.surfboardStock = current - 1;
+    this.saveState();
+    this.notify();
+    return true;
   }
 
   resetSave(): void {

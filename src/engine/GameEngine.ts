@@ -4,6 +4,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { resolveEquippedGear, TRAFFIC_SIGN_BOARDS, type ResolvedGear } from '../data/gear';
+import { gameStore, MAX_SURFBOARD_STOCK } from '../data/store';
 import { findExactTrick, getTrickByShortcut, hasLongerPrefix } from '../data/tricks';
 import type {
   EquippedGear,
@@ -490,9 +491,9 @@ export class GameEngine {
 
   // Traffic-Sign Board On-Foot / Deploy System, Course Zones, Sidetracks & Rabid Fans
   private boardActive = false;
-  private boardsCollected = 1;
+  private boardsCollected = 0;
   private boardTimeLeft = 0;
-  private boardMaxTime = 12.0;
+  private boardMaxTime = 9.0;
   private boardShieldReady = false;
   private lastSpaceTapMs = 0;
   private footstepSparkTimer = 0;
@@ -752,14 +753,16 @@ export class GameEngine {
     if (this.phase !== 'racing' && this.phase !== 'snatch_zone') return;
     if (this.boardActive) return;
 
-    if (this.boardsCollected <= 0) {
-      this.pushCallout('COLLECT SIGN BOARDS ON TRACK!', '🪧', '#ffbe0b');
+    this.boardsCollected = gameStore.getSurfboardStock();
+    if (this.boardsCollected <= 0 || !gameStore.consumeSurfboard()) {
+      this.pushCallout('EARN SIGN BOARDS ON TRACK!', '🪧', '#ffbe0b');
       this.emitHudSnapshot();
       return;
     }
 
-    this.boardsCollected -= 1;
+    this.boardsCollected = gameStore.getSurfboardStock();
     this.boardActive = true;
+    this.boardMaxTime = 9.0;
     this.boardTimeLeft = this.boardMaxTime;
     this.boardShieldReady = true;
 
@@ -784,7 +787,7 @@ export class GameEngine {
     audioEngine.playBoardDeploy();
     this.spawnShockwave(this.px, this.py + 0.3, this.pz, boardGlow, 4.2);
     this.spawnBurst(this.px, this.py + 0.5, this.pz, 26, [boardGlow, '#ffe600', '#ffffff'], 12);
-    this.pushCallout('🏄 TRAFFIC-SIGN BOARD DEPLOYED! SHIELD ON!', '🏄', boardGlow);
+    this.pushCallout(`🏄 SIGN BOARD DEPLOYED (9s)! ${this.boardsCollected} LEFT`, '🏄', boardGlow);
     this.emitHudSnapshot();
   }
 
@@ -1106,9 +1109,10 @@ export class GameEngine {
 
     if (Math.abs(dx) >= Math.abs(dy)) {
       const dir: -1 | 1 = dx < 0 ? -1 : 1;
-      if (this.airborne || this.grindingRamp) {
+      if (this.grindingRamp) {
         this.triggerTrickDir(dir < 0 ? 'L' : 'R');
       } else {
+        // Switch lanes freely BOTH on the ground AND in mid-air!
         this.stepLane(dir);
       }
     } else if (dy < 0) {
@@ -1146,7 +1150,7 @@ export class GameEngine {
       this.lastTapMs = isDoubleTap ? 0 : now;
 
       if (isDoubleTap) {
-        // Double-Tap anywhere on screen -> Deploy Traffic-Sign Surfboard!
+        // Double-Tap anywhere on screen -> Deploy Traffic-Sign Surfboard for 9s!
         this.triggerBoardDeploy();
       } else if (this.nearbyRivalSnatchable) {
         // Single tap beside rival -> Snatch their loot bag!
@@ -1194,7 +1198,7 @@ export class GameEngine {
       if (
         isDoubleTap &&
         !this.boardActive &&
-        this.boardsCollected > 0 &&
+        gameStore.getSurfboardStock() > 0 &&
         (this.phase === 'racing' || this.phase === 'snatch_zone')
       ) {
         this.triggerBoardDeploy();
@@ -1214,6 +1218,20 @@ export class GameEngine {
       return;
     }
 
+    // Crisp magnetic 3-lane snap BOTH on the ground AND in mid-air!
+    if ((this.phase === 'racing' || this.phase === 'snatch_zone') && !this.grindingRamp) {
+      if (code === 'ArrowLeft' || code === 'KeyA') {
+        this.stepLane(-1);
+        this.laneRepeatTimer = 0.2;
+        return;
+      }
+      if (code === 'ArrowRight' || code === 'KeyD') {
+        this.stepLane(1);
+        this.laneRepeatTimer = 0.2;
+        return;
+      }
+    }
+
     // Directional air-trick combos when airborne or grinding!
     if (this.airborne || this.grindingRamp) {
       if (code === 'ArrowUp' || code === 'KeyW') {
@@ -1224,24 +1242,12 @@ export class GameEngine {
         this.triggerTrickDir('D');
         return;
       }
-      if (code === 'ArrowLeft' || code === 'KeyA') {
+      if (this.grindingRamp && (code === 'ArrowLeft' || code === 'KeyA')) {
         this.triggerTrickDir('L');
         return;
       }
-      if (code === 'ArrowRight' || code === 'KeyD') {
+      if (this.grindingRamp && (code === 'ArrowRight' || code === 'KeyD')) {
         this.triggerTrickDir('R');
-        return;
-      }
-    } else if (this.phase === 'racing' || this.phase === 'snatch_zone') {
-      // Crisp magnetic 3-lane snap on keyboard left/right!
-      if (code === 'ArrowLeft' || code === 'KeyA') {
-        this.stepLane(-1);
-        this.laneRepeatTimer = 0.22;
-        return;
-      }
-      if (code === 'ArrowRight' || code === 'KeyD') {
-        this.stepLane(1);
-        this.laneRepeatTimer = 0.22;
         return;
       }
     }
@@ -2253,11 +2259,11 @@ export class GameEngine {
     this.flameBoost = 0.25;
     this.flameTrailTimer = 0;
 
-    // Start ON FOOT with 1 ready Traffic-Sign Board in stash!
+    // Start ON FOOT with persistent earned Traffic-Sign Board stash (0..333, 9s each double-tap!)
     this.boardActive = false;
-    this.boardsCollected = 1;
+    this.boardsCollected = gameStore.getSurfboardStock();
     this.boardTimeLeft = 0;
-    this.boardMaxTime = 12.0;
+    this.boardMaxTime = 9.0;
     this.boardShieldReady = false;
     this.currentZoneIndex = 1;
     this.courseZoneName = 'ZONE 1 • INTERSTATE FREEWAY';
@@ -2611,12 +2617,12 @@ export class GameEngine {
 
     const steerAxis = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0);
 
-    // Held-key rhythmic magnetic lane repeat (keeps Pegman snapped cleanly to lanes!)
-    if (steerAxis !== 0 && !this.airborne && !this.grindingRamp) {
+    // Held-key rhythmic magnetic lane repeat (works both grounded AND mid-air!)
+    if (steerAxis !== 0 && !this.grindingRamp) {
       this.laneRepeatTimer -= simDt;
       if (this.laneRepeatTimer <= 0) {
         this.stepLane(steerAxis as -1 | 1);
-        this.laneRepeatTimer = 0.21;
+        this.laneRepeatTimer = 0.2;
       }
     } else {
       this.laneRepeatTimer = 0;
@@ -2778,8 +2784,8 @@ export class GameEngine {
             ? this.onSidetrackSide * 12.8
             : this.laneXs[this.currentLane + 1];
       const diff = targetX - this.px;
-      const snapSpeed = this.airborne ? 11.0 : 17.5;
-      const desiredVx = clamp(diff * snapSpeed, -28, 28);
+      const snapSpeed = this.airborne ? 15.8 : 17.5;
+      const desiredVx = clamp(diff * snapSpeed, -30, 30);
       this.vx = lerp(this.vx, desiredVx, clamp(simDt * 18, 0, 1));
       this.px += this.vx * simDt;
       if (Math.abs(targetX - this.px) < 0.04) {
@@ -3371,14 +3377,18 @@ export class GameEngine {
         this.boostMeter = 100;
         this.boostBurstTimer = Math.max(this.boostBurstTimer, 1.8);
         this.flameBoost = 2.4;
-        if (this.boardActive) {
-          this.boardTimeLeft = Math.min(this.boardMaxTime, this.boardTimeLeft + 5.0);
-          this.boardShieldReady = true;
-        } else {
-          this.boardsCollected += 1;
+        const prevStock = gameStore.getSurfboardStock();
+        this.boardsCollected = gameStore.addSurfboards(1);
+        if (prevStock >= MAX_SURFBOARD_STOCK) {
+          this.cash += 100;
+          this.lootCash += 100;
         }
         audioEngine.playSpecialPrize();
-        this.pushCallout('👑 SPECIAL SIDETRACK PRIZE! +$200 + BOARD!', '👑', '#ffd426');
+        this.pushCallout(
+          `👑 SPECIAL PRIZE! +$200 • BOARDS ${this.boardsCollected}/${MAX_SURFBOARD_STOCK}`,
+          '👑',
+          '#ffd426'
+        );
         this.spawnShockwave(sp.x, 1.3, sp.z, '#ffd426', 5.2);
         this.spawnBurst(sp.x, 1.6, sp.z, 34, ['#ffd426', '#00f5ff', '#ff1f8f', '#39ff14'], 14);
         this.emitHudSnapshot();
@@ -3418,13 +3428,18 @@ export class GameEngine {
         this.spawnShockwave(bp.x, 0.9, bp.z, bp.neonGlow || '#00ff88', 3.8);
         this.spawnBurst(bp.x, 1.3, bp.z, 22, ['#00ff88', '#ffd700', '#39ff14', bp.neonGlow], 11);
 
-        if (this.boardActive) {
-          this.boardTimeLeft = Math.min(this.boardMaxTime, this.boardTimeLeft + 5.0);
-          this.boardShieldReady = true;
-          this.pushCallout('🪧 SIGN BOARD +5s & SHIELD!', '🪧', '#00ff88');
+        const prevStock = gameStore.getSurfboardStock();
+        this.boardsCollected = gameStore.addSurfboards(1);
+        if (prevStock >= MAX_SURFBOARD_STOCK) {
+          this.cash += 100;
+          this.lootCash += 100;
+          this.pushCallout(`🪧 MAX BOARDS (${MAX_SURFBOARD_STOCK})! +$100 BONUS!`, '🪧', '#ffd426');
         } else {
-          this.boardsCollected += 1;
-          this.pushCallout('🪧 SIGN BOARD COLLECTED! 2×SPACE TO SURF!', '🪧', '#00ff88');
+          this.pushCallout(
+            `🪧 BOARD EARNED (${this.boardsCollected}/${MAX_SURFBOARD_STOCK}) • 2×TAP = 9s SURF!`,
+            '🪧',
+            '#00ff88'
+          );
         }
         this.emitHudSnapshot();
       }

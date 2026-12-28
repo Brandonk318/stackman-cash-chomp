@@ -126,8 +126,8 @@ export class GameHUD {
       <div class="hud-slim-group hud-slim-left">
         <span class="hud-slim-rank">1ST</span>
         <span class="hud-slim-speed">0 <small>KM/H</small></span>
-        <button type="button" class="hud-slim-board" title="Double-tap screen or tap here to deploy Traffic-Sign Board">
-          <span class="hud-slim-board-text">🪧 1</span>
+        <button type="button" class="hud-slim-board" title="Earned Surfboards (0 / 333) • Double-tap to ride for 9s">
+          <span class="hud-slim-board-text">🪧 0/333</span>
           <div class="hud-slim-board-track"><div class="hud-slim-board-fill"></div></div>
         </button>
       </div>
@@ -268,20 +268,21 @@ export class GameHUD {
     }
 
     const boardActive = Boolean(snapshot.boardActive);
-    const boardsCollected = Math.max(0, Math.floor(snapshot.boardsCollected ?? 0));
+    const boardsCollected = Math.max(0, Math.min(333, Math.floor(snapshot.boardsCollected ?? 0)));
     const boardShieldReady = Boolean(snapshot.boardShieldReady);
     const boardTimeLeft = Math.max(0, snapshot.boardTimeLeft ?? 0);
-    const boardMaxTime = Math.max(0.01, snapshot.boardMaxTime ?? 1);
+    const boardMaxTime = Math.max(0.01, snapshot.boardMaxTime ?? 9);
     const boardKey = boardActive
-      ? `S:${boardTimeLeft.toFixed(1)}:${boardShieldReady ? 1 : 0}`
+      ? `S:${boardTimeLeft.toFixed(1)}:${boardsCollected}:${boardShieldReady ? 1 : 0}`
       : `F:${boardsCollected}`;
     if (boardKey !== this.lastBoardKey) {
       this.lastBoardKey = boardKey;
       this.boardChipBtn.classList.toggle('active', boardActive);
       this.boardChipBtn.classList.toggle('ready', !boardActive && boardsCollected > 0);
+      this.boardChipBtn.title = `Earned Surfboards: ${boardsCollected} / 333 • Double-tap to ride for 9s`;
       this.boardChipTextEl.textContent = boardActive
-        ? `🏄 ${boardTimeLeft.toFixed(1)}s${boardShieldReady ? ' 🛡️' : ''}`
-        : `🪧 ${boardsCollected}`;
+        ? `🏄 ${boardTimeLeft.toFixed(1)}s · ${boardsCollected}${boardShieldReady ? ' 🛡️' : ''}`
+        : `🪧 ${boardsCollected}/333`;
     }
     const boardPct = boardActive
       ? Math.max(0, Math.min(100, Math.round((boardTimeLeft / boardMaxTime) * 100)))

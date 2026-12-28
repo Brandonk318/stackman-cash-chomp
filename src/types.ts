@@ -357,6 +357,7 @@ export interface HudSnapshot {
 export interface PlayerSaveData {
   cash: number;
   totalScore: number;
+  surfboardStock: number;
   currentStopId: string;
   activeTourId: string;
   activeCategoryId: RaceCategoryId;
