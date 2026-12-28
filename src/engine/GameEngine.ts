@@ -51,9 +51,11 @@ import {
   createRivalPegmanRig,
   createThrownProjectileMesh,
   createTrackItemPickupMesh,
+  createTrafficCarMesh,
   type ChaserRig,
   type PegmanRig,
   type RabidFanRig,
+  type TrafficCarVariant,
 } from './meshes';
 import {
   multiplayerManager,
@@ -226,6 +228,20 @@ interface DroppedHazard {
   mesh: THREE.Group;
 }
 
+interface TrafficVehicle {
+  lane: -1 | 0 | 1;
+  x: number;
+  z: number;
+  dir: -1 | 1; // -1 = cruising forward down highway, +1 = oncoming headlights
+  speed: number;
+  width: number;
+  length: number;
+  roofY: number;
+  hitCooldown: number;
+  blasted: boolean;
+  mesh: THREE.Group;
+}
+
 interface RivalState {
   id: number;
   x: number;
@@ -236,6 +252,8 @@ interface RivalState {
   speed: number;
   targetX: number;
   laneTimer: number;
+  surgeTimer: number;
+  surgeCooldown: number;
   hasBag: boolean;
   snatchFlash: number;
   heldItem: TrackItemType | null;
@@ -511,6 +529,7 @@ export class GameEngine {
   private rabidFans: RabidFanItem[] = [];
   private barriers: BarrierItem[] = [];
   private drones: DroneItem[] = [];
+  private trafficVehicles: TrafficVehicle[] = [];
   private sceneryPool: SceneryCluster[] = [];
   private lampPool: StreetLampPair[] = [];
   private checkpointZs: number[] = [];
@@ -1199,6 +1218,13 @@ export class GameEngine {
     for (const d of this.drones) {
       if (d.z <= this.pz + 6 && d.z >= this.pz - 36) {
         d.hitCooldown = 2.8;
+      }
+    }
+    for (const tv of this.trafficVehicles) {
+      if (!tv.blasted && tv.z <= this.pz + 8 && tv.z >= this.pz - 36) {
+        tv.blasted = true;
+        tv.mesh.visible = false;
+        this.spawnBurst(tv.x, 1.2, tv.z, 18, ['#ff6a00', '#ffbe0b', glow, '#ffffff'], 12);
       }
     }
     for (const fan of this.rabidFans) {
@@ -1987,9 +2013,11 @@ export class GameEngine {
         z: startZ[i],
         vy: 0,
         vx: 0,
-        speed: this.baseCruiseSpeed * (0.94 + i * 0.045),
+        speed: this.baseCruiseSpeed * (1.02 + i * 0.04),
         targetX: startX[i],
         laneTimer: 1.2 + i * 0.7,
+        surgeTimer: 0,
+        surgeCooldown: 2.2 + i * 1.5,
         hasBag: !remoteMember,
         snatchFlash: 0,
         heldItem: null,
@@ -2180,6 +2208,7 @@ export class GameEngine {
     this.rabidFans = [];
     this.barriers = [];
     this.drones = [];
+    this.trafficVehicles = [];
 
     const rng = createRng(hashString(`${stop.id}_${stop.code}_${stop.tourOrder}_course`));
     const lanes = [-4.2, 0, 4.2];
@@ -2637,6 +2666,49 @@ export class GameEngine {
       });
     }
 
+    // 4c. Moderate Moving Highway Traffic (14 well-spaced vehicles for movement & excitement — never overcrowding!)
+    if (!isReplay) {
+      const variants: TrafficCarVariant[] = ['coupe', 'taxi', 'suv', 'truck'];
+      const carColors = ['#e11d48', '#2563eb', '#f59e0b', '#10b981', '#8b5cf6', '#f97316', '#06b6d4'];
+      const trafficCount = 14;
+      for (let i = 0; i < trafficCount; i++) {
+        const t = (i + 0.55) / (trafficCount + 0.25);
+        const tz = lerp(-125, -this.courseLength + 140, t);
+        let laneIdx = (pickupBaseSeed + i * 2 + Math.floor(rng() * 3)) % 3;
+        // Shift lane if close to a ramp in that lane so traffic never blocks a ramp takeoff!
+        for (let tries = 0; tries < 3; tries++) {
+          const candX = lanes[laneIdx];
+          const hitsRamp = this.ramps.some(
+            (rm) => Math.abs(rm.x - candX) < 2.2 && Math.abs(rm.z - tz) < 26
+          );
+          if (!hitsRamp) break;
+          laneIdx = (laneIdx + 1) % 3;
+        }
+        const lane = (laneIdx - 1) as -1 | 0 | 1;
+        const tx = lanes[laneIdx];
+        const variant = variants[(pickupBaseSeed + i) % variants.length];
+        const oncoming = i % 4 === 2; // ~25% thrilling oncoming headlights, ~75% cruising forward
+        const bodyCol = carColors[(pickupBaseSeed + i * 3) % carColors.length];
+        const accentCol = oncoming ? '#ff1e42' : stop.theme.neonPrimary;
+        const built = createTrafficCarMesh(variant, bodyCol, accentCol, oncoming);
+        built.group.position.set(tx, 0, tz);
+        world.add(built.group);
+        this.trafficVehicles.push({
+          lane,
+          x: tx,
+          z: tz,
+          dir: oncoming ? 1 : -1,
+          speed: oncoming ? 15 + rng() * 6 : 16 + rng() * 9,
+          width: built.width,
+          length: built.length,
+          roofY: built.roofY,
+          hitCooldown: 0,
+          blasted: false,
+          mesh: built.group,
+        });
+      }
+    }
+
     // 5. 10 Occasional Rabid Super-Fans waiting behind the guardrails to vault onto the 2x highway!
     const fanFractions = [0.08, 0.17, 0.28, 0.36, 0.46, 0.54, 0.63, 0.72, 0.83, 0.92];
     const fanBaseSeed = hashString(stop.id + '_rabid_fans');
@@ -2805,6 +2877,7 @@ export class GameEngine {
     this.rabidFans = [];
     this.barriers = [];
     this.drones = [];
+    this.trafficVehicles = [];
     this.rivals = [];
     this.sceneryPool = [];
     this.lampPool = [];
@@ -4540,6 +4613,70 @@ export class GameEngine {
         }
       }
     }
+
+    // 5. Moving Neon Highway Traffic Vehicles (Weave around, Roof-Vault over, or Explode Board Save!)
+    for (const tv of this.trafficVehicles) {
+      if (tv.blasted) continue;
+      if (tv.hitCooldown > 0) tv.hitCooldown -= simDt;
+
+      // Drive smoothly along its highway lane & wrap cleanly within course bounds
+      tv.z += tv.dir * tv.speed * simDt;
+      if (tv.z > -18) {
+        tv.z = -this.courseLength + 120;
+      } else if (tv.z < -this.courseLength + 45) {
+        tv.z = -95;
+      }
+      tv.mesh.position.set(tv.x, 0, tv.z);
+
+      // Only check collisions within close proximity to player
+      const dz = Math.abs(this.pz - tv.z);
+      const dx = Math.abs(this.px - tv.x);
+      const halfL = tv.length * 0.5 + 0.65;
+      const halfW = tv.width * 0.5 + 0.55;
+
+      if (tv.hitCooldown <= 0 && dz < halfL && dx < halfW) {
+        // Subway Surfers ROOF VAULT! Jump onto or above a car roof -> stylish upward spring vault!
+        if (this.py >= tv.roofY - 0.55 && this.py <= tv.roofY + 0.85) {
+          tv.hitCooldown = 0.8;
+          this.py = Math.max(this.py, tv.roofY + 0.12);
+          this.vy = Math.max(this.vy, 11.8);
+          this.airborne = true;
+          this.airTime = 0;
+          this.score += 220;
+          this.boostMeter = clamp(this.boostMeter + 12, 0, 100);
+          this.flameBoost = Math.max(this.flameBoost, 1.35);
+          audioEngine.playJump(this.boardActive, true);
+          this.spawnShockwave(this.px, tv.roofY + 0.1, this.pz, '#00f5ff', 3.0);
+          this.spawnBurst(this.px, tv.roofY + 0.2, this.pz, 14, ['#00f5ff', '#ffe600', '#ffffff'], 9);
+          this.pushCallout('🚗 ROOF VAULT! +220', '🚗', '#00f5ff');
+          continue;
+        }
+
+        // Body collision below roof height
+        if (this.py < tv.roofY - 0.55) {
+          tv.hitCooldown = 1.6;
+          if (this.continueInvulnTimer > 0) continue;
+
+          if (this.boardActive) {
+            // Subway Surfers Exploding Board Save blasts the car clear and lets you keep playing!
+            tv.blasted = true;
+            tv.mesh.visible = false;
+            this.explodeBoardSave('💥 BOARD EXPLODED! SMASHED TRAFFIC!');
+            continue;
+          }
+
+          if (dx < tv.width * 0.42) {
+            // Direct front/rear crash into moving traffic -> 10s Continue Timer!
+            this.triggerContinuePrompt('🚗 SMASHED INTO HIGHWAY TRAFFIC!');
+            return;
+          } else {
+            // Side-scrape near-hit -> Stumble + Police / Guard Dog / Fire Dragon chase!
+            this.handleStumbleOrCatch('🚗 TRAFFIC SIDE-SCRAPE!', '#ff6a00');
+            this.spawnBurst(this.px, 0.9, this.pz, 22, ['#ff6a00', '#ffbe0b', '#ffffff'], 10);
+          }
+        }
+      }
+    }
   }
 
   private updateRabidFans(simDt: number): void {
@@ -4704,17 +4841,53 @@ export class GameEngine {
         continue;
       }
 
-      // ── AI RIVAL RACER ────────────────────────────────────────────────────
-      const relZ = r.z - this.pz; // negative = rival is ahead of player
-      const diffFactor = 0.96 + stop.difficulty * 0.025 + r.id * 0.022;
-      let targetSpeed = this.baseCruiseSpeed * diffFactor;
+      // ── COMPETITIVE AI RIVAL RACER ────────────────────────────────────────
+      const relZ = r.z - this.pz; // negative = rival is ahead of player, positive = rival is behind
+      // Competitive base pace matching player + difficulty scaling + per-rival racer personality!
+      const diffFactor = 1.05 + stop.difficulty * 0.03 + r.id * 0.026;
+      let targetSpeed = Math.max(this.baseCruiseSpeed * diffFactor, this.speed * (0.96 + r.id * 0.025));
 
-      if (relZ < -32) {
-        targetSpeed *= 0.86;
-      } else if (relZ > 24) {
-        targetSpeed = Math.max(targetSpeed, this.speed * 1.12);
-      } else if (Math.abs(relZ) < 12 && r.hasBag) {
-        targetSpeed = lerp(targetSpeed, this.speed * 0.99, 0.35);
+      // Periodic AI Nitro Surge bursts so rivals actually battle & overtake you down the highway!
+      if (r.surgeTimer > 0) {
+        r.surgeTimer -= simDt;
+        targetSpeed += 14 + stop.difficulty * 1.4;
+        if (Math.random() < simDt * 14) {
+          this.spawnParticle(
+            r.x + (Math.random() - 0.5) * 0.4,
+            r.y + 0.9,
+            r.z + 0.6,
+            (Math.random() - 0.5) * 1.5,
+            0.8,
+            4.5,
+            0.28,
+            0.55,
+            0,
+            r.id === 2 ? '#ff006e' : '#00f5ff'
+          );
+        }
+      } else {
+        r.surgeCooldown -= simDt;
+        if (r.surgeCooldown <= 0) {
+          r.surgeTimer = 1.6 + (r.id % 2) * 0.55;
+          r.surgeCooldown = 3.6 + ((r.id * 1.13 + Math.abs(Math.sin(this.worldTime))) % 2.4);
+        }
+      }
+
+      // Dynamic Wheel-to-Wheel Pack Rubber-Banding:
+      // Keeps races genuinely tight and thrilling without ever being unfairly unwinnable!
+      if (relZ > 8) {
+        // Trailing behind player -> aggressive slipstream draft & turbo surge to close right back up!
+        const catchupMult = 1.15 + Math.min(0.28, (relZ - 8) * 0.009);
+        targetSpeed = Math.max(targetSpeed, this.speed * catchupMult);
+      } else if (relZ < -30) {
+        // Far ahead of player -> ease gently so player can battle back with ramps, boards & tricks!
+        targetSpeed = Math.min(targetSpeed, Math.max(this.baseCruiseSpeed * 1.0, this.speed * 0.88));
+      } else if (relZ < -14) {
+        // Challenging lead right ahead of player -> stay fiercely competitive in sight!
+        targetSpeed = Math.min(targetSpeed, Math.max(this.baseCruiseSpeed * 1.08, this.speed * 0.96));
+      } else if (Math.abs(relZ) < 10 && r.hasBag) {
+        // Neck-and-neck wheel-to-wheel battle right beside the player!
+        targetSpeed = lerp(targetSpeed, this.speed * (1.01 + r.id * 0.015), 0.42);
       }
 
       if (r.snatchFlash > 0) {
@@ -4726,17 +4899,31 @@ export class GameEngine {
         targetSpeed *= 0.56;
       }
 
-      r.speed = lerp(r.speed, targetSpeed, clamp(simDt * 3.0, 0, 1));
+      r.speed = lerp(r.speed, targetSpeed, clamp(simDt * 4.4, 0, 1));
       r.z -= r.speed * simDt;
 
-      // Lane carving AI
+      // Smart Lane Carving + Moving Traffic Avoidance AI
       r.laneTimer -= simDt;
-      if (r.laneTimer <= 0) {
-        r.laneTimer = 1.4 + ((r.id * 0.73 + Math.abs(Math.sin(this.worldTime))) % 1.8);
-        const lanes = [-4.2, 0, 4.2];
-        r.targetX = lanes[Math.floor((Math.sin(this.worldTime * 2.1 + r.id * 3.7) * 0.5 + 0.5) * lanes.length) % lanes.length];
+      const lanes = [-4.2, 0, 4.2];
+      // Swerve cleanly out of any lane with an approaching traffic vehicle ahead!
+      const blockedByTraffic = this.trafficVehicles.some(
+        (tv) => !tv.blasted && Math.abs(tv.x - r.targetX) < 1.8 && r.z - tv.z > -3 && r.z - tv.z < 36
+      );
+      if (blockedByTraffic || r.laneTimer <= 0) {
+        r.laneTimer = blockedByTraffic
+          ? 0.65
+          : 1.2 + ((r.id * 0.73 + Math.abs(Math.sin(this.worldTime))) % 1.6);
+        const safeLanes = lanes.filter(
+          (lx) =>
+            !this.trafficVehicles.some(
+              (tv) => !tv.blasted && Math.abs(tv.x - lx) < 1.8 && r.z - tv.z > -3 && r.z - tv.z < 36
+            )
+        );
+        const pool = safeLanes.length > 0 ? safeLanes : lanes;
+        r.targetX =
+          pool[Math.floor((Math.sin(this.worldTime * 2.1 + r.id * 3.7) * 0.5 + 0.5) * pool.length) % pool.length];
       }
-      r.x = lerp(r.x, r.targetX, clamp(simDt * 3.2, 0, 1));
+      r.x = lerp(r.x, r.targetX, clamp(simDt * 5.2, 0, 1));
 
       // AI Rival grabs Track Item Pickups in their lane!
       if (!r.heldItem) {
@@ -4785,11 +4972,12 @@ export class GameEngine {
         }
       }
 
-      // Small hop when passing over kicker/mega ramps
+      // Launch & boost cleanly over kicker, mega, and huge_boost highway ramps!
       for (const ramp of this.ramps) {
-        if ((ramp.type === 'kicker' || ramp.type === 'mega') && r.y <= 0.05) {
-          if (Math.abs(r.z - ramp.z) < 2.2 && Math.abs(r.x - ramp.x) < ramp.width * 0.55) {
-            r.vy = ramp.type === 'mega' ? 16 : 11;
+        if ((ramp.type === 'kicker' || ramp.type === 'mega' || ramp.type === 'huge_boost') && r.y <= 0.05) {
+          if (Math.abs(r.z - ramp.z) < 2.8 && Math.abs(r.x - ramp.x) < ramp.width * 0.58) {
+            r.vy = ramp.type === 'huge_boost' ? 19 : ramp.type === 'mega' ? 16 : 11;
+            r.speed += ramp.type === 'huge_boost' ? 12 : 6;
             break;
           }
         }

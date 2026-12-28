@@ -1207,63 +1207,80 @@ function getTunnelArchGeometries(): {
     };
   }
 
-  // Graceful octagonal/curved cyber tunnel rib spanning x = -8.6 to +8.6, peaking at y = 10.5
-  const outerPts: Array<[number, number]> = [
+  // Open-Roof Cyber Light-Tunnel Rib: Twin cantilevered side-wings on left & right (x = ±9.4 -> ±5.8)
+  // leaving a MASSIVE 11.6m wide OPEN SKY CORRIDOR overhead so characters lifting off ramps soar freely!
+  const leftWingPts: Array<[number, number]> = [
     [-9.4, 0],
-    [-9.4, 5.9],
-    [-6.6, 9.65],
-    [-2.7, 11.15],
-    [2.7, 11.15],
-    [6.6, 9.65],
-    [9.4, 5.9],
-    [9.4, 0],
-  ];
-  const innerPts: Array<[number, number]> = [
-    [8.55, 0],
-    [8.55, 5.45],
-    [6.05, 8.95],
-    [2.45, 10.35],
-    [-2.45, 10.35],
-    [-6.05, 8.95],
-    [-8.55, 5.45],
+    [-9.4, 6.2],
+    [-6.6, 10.1],
+    [-5.75, 10.6],
+    [-5.45, 9.75],
+    [-6.15, 9.15],
+    [-8.55, 5.55],
     [-8.55, 0],
   ];
+  const rightWingPts: Array<[number, number]> = leftWingPts
+    .map(([x, y]): [number, number] => [-x, y])
+    .reverse();
 
-  const steelShape = new THREE.Shape();
-  steelShape.moveTo(outerPts[0][0], outerPts[0][1]);
-  for (let i = 1; i < outerPts.length; i++) {
-    steelShape.lineTo(outerPts[i][0], outerPts[i][1]);
-  }
-  for (let i = 0; i < innerPts.length; i++) {
-    steelShape.lineTo(innerPts[i][0], innerPts[i][1]);
-  }
-  steelShape.closePath();
+  const buildWingGeo = (pts: Array<[number, number]>): THREE.ExtrudeGeometry => {
+    const s = new THREE.Shape();
+    s.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) s.lineTo(pts[i][0], pts[i][1]);
+    s.closePath();
+    const g = new THREE.ExtrudeGeometry(s, {
+      depth: 1.25,
+      bevelEnabled: true,
+      bevelSize: 0.06,
+      bevelThickness: 0.06,
+      bevelSegments: 1,
+    });
+    g.translate(0, 0, -0.625);
+    return g;
+  };
 
-  const steelGeo = new THREE.ExtrudeGeometry(steelShape, {
-    depth: 1.25,
-    bevelEnabled: true,
-    bevelSize: 0.06,
-    bevelThickness: 0.06,
-    bevelSegments: 1,
-  });
-  steelGeo.translate(0, 0, -0.625);
+  // Merge left & right cantilevered side-ribs cleanly into one geometry (ZERO overhead roof!)
+  const mergePair = (a: THREE.BufferGeometry, b: THREE.BufferGeometry): THREE.BufferGeometry => {
+    const na = a.index ? a.toNonIndexed() : a;
+    const nb = b.index ? b.toNonIndexed() : b;
+    const posA = na.getAttribute('position');
+    const posB = nb.getAttribute('position');
+    const normA = na.getAttribute('normal');
+    const normB = nb.getAttribute('normal');
+    const outPos = new Float32Array((posA.count + posB.count) * 3);
+    outPos.set(posA.array as Float32Array, 0);
+    outPos.set(posB.array as Float32Array, posA.count * 3);
+    const outNorm = new Float32Array((normA.count + normB.count) * 3);
+    outNorm.set(normA.array as Float32Array, 0);
+    outNorm.set(normB.array as Float32Array, normA.count * 3);
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
+    return merged;
+  };
 
-  // Inner luminous octagonal neon light strip running along the tunnel rib interior
-  const neonPath = new THREE.CurvePath<THREE.Vector3>();
-  const stripPts = [
+  const steelGeo = mergePair(buildWingGeo(leftWingPts), buildWingGeo(rightWingPts));
+
+  // Inner luminous open-roof neon rib tubes along left & right wings (open sky in center!)
+  const leftNeonPath = new THREE.CurvePath<THREE.Vector3>();
+  const leftStrip = [
     new THREE.Vector3(-8.42, 0.35, 0),
-    new THREE.Vector3(-8.42, 5.38, 0),
-    new THREE.Vector3(-5.95, 8.84, 0),
-    new THREE.Vector3(-2.38, 10.22, 0),
-    new THREE.Vector3(2.38, 10.22, 0),
-    new THREE.Vector3(5.95, 8.84, 0),
-    new THREE.Vector3(8.42, 5.38, 0),
-    new THREE.Vector3(8.42, 0.35, 0),
+    new THREE.Vector3(-8.42, 5.48, 0),
+    new THREE.Vector3(-6.05, 9.05, 0),
+    new THREE.Vector3(-5.55, 9.85, 0),
   ];
-  for (let i = 0; i < stripPts.length - 1; i++) {
-    neonPath.add(new THREE.LineCurve3(stripPts[i], stripPts[i + 1]));
+  for (let i = 0; i < leftStrip.length - 1; i++) {
+    leftNeonPath.add(new THREE.LineCurve3(leftStrip[i], leftStrip[i + 1]));
   }
-  const neonGeo = new THREE.TubeGeometry(neonPath, 42, 0.16, 7, false);
+  const rightNeonPath = new THREE.CurvePath<THREE.Vector3>();
+  const rightStrip = leftStrip.map((v) => new THREE.Vector3(-v.x, v.y, v.z));
+  for (let i = 0; i < rightStrip.length - 1; i++) {
+    rightNeonPath.add(new THREE.LineCurve3(rightStrip[i], rightStrip[i + 1]));
+  }
+  const neonGeo = mergePair(
+    new THREE.TubeGeometry(leftNeonPath, 20, 0.16, 7, false),
+    new THREE.TubeGeometry(rightNeonPath, 20, 0.16, 7, false)
+  );
 
   cachedTunnelSteelArchGeo = steelGeo;
   cachedTunnelInnerNeonGeo = neonGeo;
@@ -1281,7 +1298,7 @@ export function createLightTunnelSectionMesh(
 
   const { steelGeo, neonGeo } = getTunnelArchGeometries();
 
-  // Spaced tunnel ribs every ~22 units along -Z (from +halfL to -halfL)
+  // Spaced open-roof cyber tunnel ribs every ~22 units along -Z (from +halfL to -halfL)
   const ribCount = Math.max(2, Math.round(safeLen / 22) + 1);
   const stepZ = safeLen / (ribCount - 1);
   const ringPalette = [
@@ -1296,12 +1313,12 @@ export function createLightTunnelSectionMesh(
     const z = halfL - i * stepZ;
     const colHex = ringPalette[i % ringPalette.length];
 
-    // Heavy octagonal steel overpass rib
+    // Open-roof twin cantilevered steel side ribs
     const rib = new THREE.Mesh(steelGeo, sharedDarkSteelMat);
     rib.position.set(0, 0, z);
     group.add(rib);
 
-    // Alternating glowing inner neon arch ring (unique material per rib for wave pulsing!)
+    // Alternating glowing inner neon wing strips (unique material per rib for wave pulsing!)
     const ringMat = makeNeonEmissiveMat(colHex, '#00d9f5', 0.74);
     const neonRing = new THREE.Mesh(neonGeo, ringMat);
     neonRing.position.set(0, 0, z);
@@ -1317,14 +1334,12 @@ export function createLightTunnelSectionMesh(
     }
   }
 
-  // Longitudinal upper steel canopy girders linking all tunnel ribs
+  // Side-only longitudinal steel canopy girders (center sky corridor stays 100% OPEN for big-air liftoffs!)
   const girderCoords: Array<[number, number]> = [
-    [-8.95, 5.65],
-    [8.95, 5.65],
-    [-6.25, 9.25],
-    [6.25, 9.25],
-    [-2.55, 10.75],
-    [2.55, 10.75],
+    [-8.95, 5.75],
+    [8.95, 5.75],
+    [-6.15, 9.65],
+    [6.15, 9.65],
   ];
   for (const [gx, gy] of girderCoords) {
     const girder = new THREE.Mesh(sharedGeo.unitBox, sharedDarkChromeMat);
@@ -1333,28 +1348,28 @@ export function createLightTunnelSectionMesh(
     group.add(girder);
   }
 
-  // Overhead central speed-chevron light canopy strip running the full tunnel length
-  const roofTex = getTunnelRoofChevronTexture(neonPrimary, neonSecondary).clone();
-  roofTex.needsUpdate = true;
-  roofTex.wrapS = THREE.RepeatWrapping;
-  roofTex.wrapT = THREE.RepeatWrapping;
-  roofTex.repeat.set(1, Math.max(2, Math.round(safeLen / 18)));
-
-  const roofStrip = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.4, safeLen),
-    new THREE.MeshStandardMaterial({
-      map: roofTex,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: roofTex,
-      emissiveIntensity: 0.58,
-      roughness: 0.35,
-      metalness: 0.4,
-      side: THREE.DoubleSide,
-    })
-  );
-  roofStrip.rotation.set(Math.PI / 2, 0, Math.PI); // face downward & point forward (-Z)!
-  roofStrip.position.set(0, 10.42, 0);
-  group.add(roofStrip);
+  // Glowing neon rim strips framing the wide open-sky roof slot along both upper edges!
+  const skyEdgeTex = getTunnelRoofChevronTexture(neonPrimary, neonSecondary).clone();
+  skyEdgeTex.needsUpdate = true;
+  skyEdgeTex.wrapS = THREE.RepeatWrapping;
+  skyEdgeTex.wrapT = THREE.RepeatWrapping;
+  skyEdgeTex.repeat.set(1, Math.max(2, Math.round(safeLen / 18)));
+  const skyEdgeMat = new THREE.MeshStandardMaterial({
+    map: skyEdgeTex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: skyEdgeTex,
+    emissiveIntensity: 0.58,
+    roughness: 0.35,
+    metalness: 0.4,
+    side: THREE.DoubleSide,
+  });
+  for (const s of [-1, 1]) {
+    const sideCanopy = new THREE.Mesh(new THREE.PlaneGeometry(1.4, safeLen), skyEdgeMat);
+    sideCanopy.rotation.set(Math.PI / 2, 0, Math.PI);
+    sideCanopy.rotation.y = s * 0.32;
+    sideCanopy.position.set(s * 6.5, 9.45, 0);
+    group.add(sideCanopy);
+  }
 
   // Pulsing horizontal side light-bars between ribs along both tunnel walls
   for (let i = 0; i < ribCount - 1; i++) {
@@ -2133,7 +2148,7 @@ export function createZoneBannerGantryMesh(
   const group = new THREE.Group();
 
   const spanX = 9.15; // Clear outside guardrails (±8.6)
-  const clearY = 8.4;
+  const clearY = 18.5; // Sky-high clearance so even max Mega Ramp + Glide liftoffs never clip the overhead sign!
 
   const accentMat = makeNeonEmissiveMat(accentHex, '#00d9f5', 0.72);
   const goldMat = makeNeonEmissiveMat('#ffb703', '#ffb703', 0.72);

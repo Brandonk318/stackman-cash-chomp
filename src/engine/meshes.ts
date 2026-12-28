@@ -2985,7 +2985,7 @@ export function createGantryMesh(
 ): THREE.Group {
   const group = new THREE.Group();
   const spanX = 9.0; // Total bridge width = 18 units
-  const clearY = 8.4;
+  const clearY = 18.5; // Sky-high clearance so even max Mega Ramp + Glide liftoffs stay 100% clear!
 
   const steelMat = new THREE.MeshStandardMaterial({
     color: 0x39445a,
@@ -4625,3 +4625,195 @@ export function createChaserRig(type: 'police' | 'dog' | 'dragon'): ChaserRig {
     },
   };
 }
+
+// ============================================================================
+// Moving 3D Neon Highway Traffic Vehicles (Coupe, SUV, Yellow Taxi, Delivery Van)
+// ============================================================================
+
+export type TrafficCarVariant = 'coupe' | 'suv' | 'taxi' | 'truck';
+
+export interface TrafficCarMeshResult {
+  group: THREE.Group;
+  width: number;
+  length: number;
+  roofY: number;
+}
+
+export function createTrafficCarMesh(
+  variant: TrafficCarVariant,
+  bodyColorHex: string,
+  neonAccentHex: string,
+  oncoming: boolean
+): TrafficCarMeshResult {
+  const group = new THREE.Group();
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(variant === 'taxi' ? '#f5b800' : bodyColorHex),
+    roughness: 0.28,
+    metalness: 0.58,
+  });
+  const cabinMat = new THREE.MeshStandardMaterial({
+    color: 0x0b1020,
+    roughness: 0.14,
+    metalness: 0.85,
+  });
+  const wheelMat = new THREE.MeshStandardMaterial({
+    color: 0x11141c,
+    roughness: 0.78,
+    metalness: 0.2,
+  });
+  const rimMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(neonAccentHex),
+  });
+  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xf4faff });
+  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff1e42 });
+  const underglowMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(neonAccentHex),
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+
+  let width = 2.05;
+  let length = 4.3;
+  let roofY = 1.38;
+
+  if (variant === 'coupe') {
+    width = 2.02;
+    length = 4.25;
+    roofY = 1.24;
+
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(width, 0.54, length), bodyMat);
+    lower.position.y = 0.54;
+    lower.castShadow = true;
+    group.add(lower);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(width * 0.82, 0.44, length * 0.46), cabinMat);
+    cabin.position.set(0, 1.0, 0.18);
+    group.add(cabin);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(width * 0.78, 0.08, length * 0.40), bodyMat);
+    roof.position.set(0, 1.22, 0.18);
+    group.add(roof);
+
+    // Sleek rear spoiler
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 0.08, 0.34), rimMat);
+    spoiler.position.set(0, 0.94, length * 0.44);
+    group.add(spoiler);
+  } else if (variant === 'taxi') {
+    width = 2.06;
+    length = 4.45;
+    roofY = 1.44;
+
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(width, 0.60, length), bodyMat);
+    lower.position.y = 0.56;
+    lower.castShadow = true;
+    group.add(lower);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, 0.54, length * 0.52), cabinMat);
+    cabin.position.set(0, 1.10, 0.08);
+    group.add(cabin);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(width * 0.84, 0.09, length * 0.46), bodyMat);
+    roof.position.set(0, 1.38, 0.08);
+    group.add(roof);
+
+    // Glowing TAXI roof beacon
+    const signBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.66, 0.20, 0.28),
+      new THREE.MeshBasicMaterial({ color: 0xfff3a1 })
+    );
+    signBox.position.set(0, 1.52, 0.05);
+    group.add(signBox);
+  } else if (variant === 'suv') {
+    width = 2.16;
+    length = 4.7;
+    roofY = 1.66;
+
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(width, 0.68, length), bodyMat);
+    lower.position.y = 0.64;
+    lower.castShadow = true;
+    group.add(lower);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(width * 0.90, 0.64, length * 0.62), cabinMat);
+    cabin.position.set(0, 1.26, 0.25);
+    group.add(cabin);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(width * 0.88, 0.10, length * 0.60), bodyMat);
+    roof.position.set(0, 1.61, 0.25);
+    group.add(roof);
+  } else {
+    // Delivery Neon Box Truck (tallest — super fun Subway Surfers roof-vault platform!)
+    width = 2.26;
+    length = 5.4;
+    roofY = 2.12;
+
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 1.32, 1.55), bodyMat);
+    cab.position.set(0, 0.98, -length * 0.34);
+    cab.castShadow = true;
+    group.add(cab);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(width * 0.84, 0.56, 0.16), cabinMat);
+    windshield.position.set(0, 1.22, -length * 0.48);
+    group.add(windshield);
+
+    const cargoMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.36,
+      metalness: 0.25,
+    });
+    const cargo = new THREE.Mesh(new THREE.BoxGeometry(width, 1.68, length * 0.68), cargoMat);
+    cargo.position.set(0, 1.28, 0.82);
+    cargo.castShadow = true;
+    group.add(cargo);
+
+    // Glowing neon racing stripe along both sides of the cargo box
+    for (const s of [-1, 1]) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, length * 0.64), rimMat);
+      stripe.position.set(s * (width * 0.5 + 0.02), 1.32, 0.82);
+      group.add(stripe);
+    }
+  }
+
+  // 4 Wheels with glowing neon hubcaps
+  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 12);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.26, 10);
+  rimGeo.rotateZ(Math.PI / 2);
+  const wheelZ = length * 0.31;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(sx * (width * 0.5 + 0.02), 0.36, sz * wheelZ);
+      group.add(w);
+      const r = new THREE.Mesh(rimGeo, rimMat);
+      r.position.set(sx * (width * 0.5 + 0.02), 0.36, sz * wheelZ);
+      group.add(r);
+    }
+  }
+
+  // Headlights (front = -Z) and Brake Taillights (rear = +Z)
+  for (const sx of [-1, 1]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.10), headlightMat);
+    hl.position.set(sx * (width * 0.32), 0.58, -length * 0.5 - 0.02);
+    group.add(hl);
+
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.18, 0.10), taillightMat);
+    tl.position.set(sx * (width * 0.32), 0.58, length * 0.5 + 0.02);
+    group.add(tl);
+  }
+
+  // Subtle neon underglow plane on asphalt
+  const underglow = new THREE.Mesh(new THREE.PlaneGeometry(width * 1.15, length * 1.06), underglowMat);
+  underglow.rotation.x = -Math.PI / 2;
+  underglow.position.y = 0.06;
+  group.add(underglow);
+
+  // Rotate 180deg if oncoming (drives toward +Z so headlights face approaching Pegman!)
+  if (oncoming) {
+    group.rotation.y = Math.PI;
+  }
+
+  return { group, width, length, roofY };
+}
+
