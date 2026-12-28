@@ -534,35 +534,78 @@ function createPegmanTorsoGeometry(
   widthBot: number,
   height: number,
   depth: number,
-  bevel = 0.072
+  bevel = 0.024,
+  topCornerRadius = 0.09,
+  botCornerRadius = 0.015
 ): THREE.ExtrudeGeometry {
-  // Iconic Google Maps Pegman flat-but-3D rounded trapezoid torso silhouette
-  const wt = Math.max(0.08, widthTop * 0.5 - bevel);
-  const wb = Math.max(0.08, widthBot * 0.5 - bevel);
-  const hh = Math.max(0.08, height * 0.5 - bevel);
-  const rTop = Math.min(0.11, wt * 0.48);
-  const rBot = Math.min(0.08, wb * 0.42);
+  // Exact flat-3D Google Maps Pegman slab: straight vertical sides, crisp edges, rounded shoulder corners!
+  const wt = Math.max(0.05, widthTop * 0.5 - bevel);
+  const wb = Math.max(0.05, widthBot * 0.5 - bevel);
+  const hh = Math.max(0.05, height * 0.5 - bevel);
+  const rTop = Math.min(topCornerRadius, wt * 0.6, hh * 0.6);
+  const rBot = Math.min(botCornerRadius, wb * 0.5, hh * 0.5);
 
   const shape = new THREE.Shape();
   shape.moveTo(-wb + rBot, -hh);
   shape.lineTo(wb - rBot, -hh);
-  shape.quadraticCurveTo(wb, -hh, wb, -hh + rBot);
+  if (rBot > 0.002) shape.quadraticCurveTo(wb, -hh, wb, -hh + rBot);
   shape.lineTo(wt, hh - rTop);
-  shape.quadraticCurveTo(wt, hh, wt - rTop, hh);
+  if (rTop > 0.002) shape.quadraticCurveTo(wt, hh, wt - rTop, hh);
   shape.lineTo(-wt + rTop, hh);
-  shape.quadraticCurveTo(-wt, hh, -wt, hh - rTop);
+  if (rTop > 0.002) shape.quadraticCurveTo(-wt, hh, -wt, hh - rTop);
   shape.lineTo(-wb, -hh + rBot);
-  shape.quadraticCurveTo(-wb, -hh, -wb + rBot, -hh);
+  if (rBot > 0.002) shape.quadraticCurveTo(-wb, -hh, -wb + rBot, -hh);
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
     bevelThickness: bevel,
     bevelSize: bevel,
-    bevelSegments: 4,
+    bevelSegments: 3,
     curveSegments: 12,
   });
-  // Center cleanly in Z so front (-Z) and back (+Z) are perfectly symmetric
+  geo.translate(0, 0, -depth * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createPegmanArmSlabGeometry(
+  width: number,
+  length: number,
+  depth: number,
+  roundTop: boolean,
+  roundBottom: boolean,
+  bevel = 0.018
+): THREE.ExtrudeGeometry {
+  // Exact flat-3D Pegman straight rectangular arm slab with semicircular rounded pill hand tip!
+  const hw = Math.max(0.03, width * 0.5 - bevel);
+  const hh = Math.max(0.03, length * 0.5 - bevel);
+  const rTop = roundTop ? hw : 0.012;
+  const rBot = roundBottom ? hw : 0.012;
+
+  const shape = new THREE.Shape();
+  if (roundBottom) {
+    shape.absarc(0, -hh + rBot, hw, Math.PI, Math.PI * 2, false);
+  } else {
+    shape.moveTo(-hw, -hh);
+    shape.lineTo(hw, -hh);
+  }
+  shape.lineTo(hw, hh - rTop);
+  if (roundTop) {
+    shape.absarc(0, hh - rTop, hw, 0, Math.PI, false);
+  } else {
+    shape.lineTo(-hw, hh);
+  }
+  shape.lineTo(-hw, -hh + rBot);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 3,
+    curveSegments: 14,
+  });
   geo.translate(0, 0, -depth * 0.5);
   geo.computeVertexNormals();
   return geo;
@@ -598,240 +641,184 @@ function attachJacketToTorso(
   });
 
   if (jacket.style === 'classic') {
-    // Pure classic yellow Pegman silhouette with simple leather waist belt (no jacket shell)
+    // Classic Google Maps Pegman orange chest V collar triangle (exact match to reference!)
+    const vShape = new THREE.Shape();
+    vShape.moveTo(-0.20, 0.335);
+    vShape.lineTo(0.20, 0.335);
+    vShape.lineTo(0, 0.04);
+    vShape.closePath();
+    const vGeo = new THREE.ShapeGeometry(vShape);
+    const vMat = new THREE.MeshStandardMaterial({
+      color: 0xee5a00,
+      roughness: 0.36,
+      metalness: 0.1,
+    });
+    const vFront = new THREE.Mesh(vGeo, vMat);
+    vFront.position.set(0, 0, -0.14);
+    vFront.rotation.y = Math.PI;
+    torso.add(vFront);
     return;
   }
 
-  // Wide classic Pegman tailored jacket torso shell wrapping the wider body cleanly
-  const shellGeo = createPegmanTorsoGeometry(0.81, 0.75, 0.58, 0.31, 0.10);
+  // Exact flat-3D straight-sided Pegman jacket torso shell (matches reference rectangle silhouette!)
+  const shellGeo = createPegmanTorsoGeometry(0.61, 0.60, 0.67, 0.235, 0.025, 0.085, 0.015);
   const shell = new THREE.Mesh(shellGeo, primaryMat);
-  shell.position.y = 0.02;
+  shell.position.y = 0.01;
   shell.castShadow = true;
   torso.add(shell);
 
   if (isPlainLeather) {
     // ── PLAIN REGULAR BLACK LEATHER JACKET — ZERO DESIGNS, ZERO STRIPES, ZERO LOGOS ──
-    // Subtle metallic front zipper line (-Z is front of torso)
-    const frontZip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.50, 0.022), zipperMat);
-    frontZip.position.set(0, 0.01, -0.256);
+    // Clean metallic front zipper line (-Z is front of torso; front plane is at z = -0.1425)
+    const frontZip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.54, 0.016), zipperMat);
+    frontZip.position.set(0, -0.03, -0.144);
     torso.add(frontZip);
 
-    // Classic folded plain leather shirt/biker collar + clean lapels (same solid black leather!)
-    const collarBack = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.26, 0.105, 16, 1, true, -Math.PI * 0.72, Math.PI * 1.44),
-      primaryMat
-    );
-    collarBack.scale.set(1.18, 1.0, 0.86);
-    collarBack.position.set(0, 0.325, 0.01);
-    torso.add(collarBack);
-
+    // Classic folded plain black leather collar lapels framing a subtle V-neck at top front
     for (const s of [-1, 1]) {
-      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.22, 0.028), primaryMat);
-      lapel.position.set(s * 0.105, 0.175, -0.258);
-      lapel.rotation.z = s * 0.24;
+      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.22, 0.022), primaryMat);
+      lapel.position.set(s * 0.095, 0.22, -0.146);
+      lapel.rotation.z = s * 0.30;
       torso.add(lapel);
     }
 
-    // Subtle plain leather bottom hem band
+    // Subtle plain black leather bottom waist hem
     const hem = new THREE.Mesh(
-      createPegmanTorsoGeometry(0.76, 0.75, 0.068, 0.315, 0.032),
+      createPegmanTorsoGeometry(0.62, 0.61, 0.055, 0.242, 0.016, 0.01, 0.01),
       secondaryMat
     );
-    hem.position.y = -0.255;
+    hem.position.y = -0.305;
     torso.add(hem);
 
-    // Full solid plain black leather sleeves (upper arm + forearm + plain leather cuff — no neon!)
-    const upperSleeveGeo = new THREE.CylinderGeometry(0.128, 0.118, 0.27, 14);
-    const lowerSleeveGeo = new THREE.CylinderGeometry(0.114, 0.102, 0.21, 14);
-    const cuffGeo = new THREE.TorusGeometry(0.102, 0.016, 8, 16);
-    cuffGeo.rotateX(Math.PI / 2);
+    // Full plain black leather flat-3D Pegman sleeves (flush with the straight Pegman arm silhouette!)
+    const upperSleeveGeo = createPegmanArmSlabGeometry(0.165, 0.31, 0.185, true, false, 0.02);
+    const lowerSleeveGeo = createPegmanArmSlabGeometry(0.158, 0.23, 0.178, false, false, 0.018);
 
     for (const upperArm of [leftUpperArm, rightUpperArm]) {
-      const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.132, 12, 10), primaryMat);
-      shoulderCap.scale.set(1.04, 0.94, 0.94);
-      shoulderCap.position.y = -0.01;
-      upperArm.add(shoulderCap);
-
       const upperSleeve = new THREE.Mesh(upperSleeveGeo, primaryMat);
-      upperSleeve.scale.set(1.0, 1.0, 0.92);
-      upperSleeve.position.y = -0.14;
+      upperSleeve.position.y = -0.125;
       upperSleeve.castShadow = true;
       upperArm.add(upperSleeve);
     }
     for (const forearm of [leftForearm, rightForearm]) {
       const lowerSleeve = new THREE.Mesh(lowerSleeveGeo, primaryMat);
-      lowerSleeve.scale.set(1.0, 1.0, 0.92);
-      lowerSleeve.position.y = -0.105;
+      lowerSleeve.position.y = -0.095;
       lowerSleeve.castShadow = true;
       forearm.add(lowerSleeve);
 
-      const cuff = new THREE.Mesh(cuffGeo, secondaryMat);
-      cuff.scale.set(1.0, 0.92, 1.0);
+      const cuff = new THREE.Mesh(
+        createPegmanArmSlabGeometry(0.162, 0.038, 0.182, false, false, 0.01),
+        secondaryMat
+      );
       cuff.position.y = -0.205;
       forearm.add(cuff);
     }
     return;
   }
 
-  // Non-default shop jackets (Bomber, Trench, Varsity, Poncho, Hoodie, Racing, Blazer, Vest)
-  const frontZip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.50, 0.026), trimMat);
-  frontZip.position.set(0, 0.02, -0.258);
+  // Non-default unlockable shop jackets (fitted to the exact flat-3D Pegman silhouette!)
+  const frontZip = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.58, 0.018), trimMat);
+  frontZip.position.set(0, 0.01, -0.144);
   torso.add(frontZip);
 
-  // Full sleeves for sleeved shop jackets
   if (jacket.style !== 'vest' && jacket.style !== 'poncho') {
     const sleeveMat = jacket.style === 'varsity' ? secondaryMat : primaryMat;
-    const upperSleeveGeo = new THREE.CylinderGeometry(0.126, 0.116, 0.27, 14);
-    const lowerSleeveGeo = new THREE.CylinderGeometry(0.112, 0.100, 0.20, 14);
-    const cuffGeo = new THREE.TorusGeometry(0.102, 0.015, 8, 16);
-    cuffGeo.rotateX(Math.PI / 2);
+    const upperSleeveGeo = createPegmanArmSlabGeometry(0.162, 0.31, 0.182, true, false, 0.018);
+    const lowerSleeveGeo = createPegmanArmSlabGeometry(0.156, 0.22, 0.175, false, false, 0.016);
 
     for (const arm of [leftUpperArm, rightUpperArm]) {
       const sleeve = new THREE.Mesh(upperSleeveGeo, sleeveMat);
-      sleeve.scale.set(1.0, 1.0, 0.92);
-      sleeve.position.y = -0.14;
+      sleeve.position.y = -0.125;
       arm.add(sleeve);
     }
     for (const forearm of [leftForearm, rightForearm]) {
       const lSleeve = new THREE.Mesh(lowerSleeveGeo, sleeveMat);
-      lSleeve.scale.set(1.0, 1.0, 0.92);
-      lSleeve.position.y = -0.10;
+      lSleeve.position.y = -0.095;
       forearm.add(lSleeve);
 
-      const cuff = new THREE.Mesh(cuffGeo, trimMat);
-      cuff.scale.set(1.0, 0.92, 1.0);
+      const cuff = new THREE.Mesh(
+        createPegmanArmSlabGeometry(0.16, 0.036, 0.18, false, false, 0.01),
+        trimMat
+      );
       cuff.position.y = -0.20;
       forearm.add(cuff);
     }
   }
 
-  // Distinct style-specific 3D accents (tailored to the wider classic Pegman torso)
   switch (jacket.style) {
     case 'bomber': {
-      const waist = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.052, 10, 20), secondaryMat);
-      waist.rotation.x = Math.PI / 2;
-      waist.scale.set(1.18, 0.82, 1.0);
-      waist.position.y = -0.25;
+      const waist = new THREE.Mesh(
+        createPegmanTorsoGeometry(0.63, 0.62, 0.065, 0.248, 0.018, 0.01, 0.01),
+        secondaryMat
+      );
+      waist.position.y = -0.305;
       torso.add(waist);
-
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.044, 10, 18), secondaryMat);
-      collar.rotation.x = Math.PI / 2;
-      collar.scale.set(1.14, 0.86, 1.0);
-      collar.position.y = 0.31;
-      torso.add(collar);
       break;
     }
     case 'trench': {
       const coatTail = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.35, 0.48, 0.46, 16, 1, true, -Math.PI * 0.65, Math.PI * 1.3),
+        createPegmanTorsoGeometry(0.62, 0.68, 0.42, 0.24, 0.02, 0.01, 0.01),
         primaryMat
       );
-      coatTail.scale.set(1.16, 1.0, 0.84);
-      coatTail.position.set(0, -0.45, 0.02);
+      coatTail.position.set(0, -0.50, 0.01);
       torso.add(coatTail);
-
-      const tailTrim = new THREE.Mesh(
-        new THREE.TorusGeometry(0.475, 0.018, 8, 22, Math.PI * 1.3),
-        trimMat
-      );
-      tailTrim.rotation.x = Math.PI / 2;
-      tailTrim.rotation.z = -Math.PI * 0.15;
-      tailTrim.scale.set(1.16, 0.84, 1.0);
-      tailTrim.position.set(0, -0.67, 0.02);
-      torso.add(tailTrim);
-
-      const highCollar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.26, 0.23, 0.17, 14, 1, true, -Math.PI * 0.65, Math.PI * 1.3),
-        secondaryMat
-      );
-      highCollar.scale.set(1.12, 1.0, 0.86);
-      highCollar.position.y = 0.35;
-      torso.add(highCollar);
       break;
     }
     case 'varsity': {
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.038, 8, 18), trimMat);
-      collar.rotation.x = Math.PI / 2;
-      collar.scale.set(1.12, 0.86, 1.0);
-      collar.position.y = 0.31;
-      torso.add(collar);
-
-      const badge = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.11, 0.028), trimMat);
-      badge.position.set(-0.18, 0.11, -0.26);
+      const badge = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.10, 0.02), trimMat);
+      badge.position.set(-0.15, 0.12, -0.146);
       torso.add(badge);
       break;
     }
     case 'poncho': {
-      const drape = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.56, 8, 1, true), primaryMat);
-      drape.scale.set(1.15, 1.0, 0.85);
+      const drape = new THREE.Mesh(new THREE.ConeGeometry(0.50, 0.56, 8, 1, true), primaryMat);
+      drape.scale.set(1.12, 1.0, 0.68);
       drape.position.y = 0.06;
       torso.add(drape);
 
-      const stripeBand = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.08, 8, 1, true), secondaryMat);
-      stripeBand.scale.set(1.15, 1.0, 0.85);
+      const stripeBand = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.46, 0.08, 8, 1, true), secondaryMat);
+      stripeBand.scale.set(1.12, 1.0, 0.68);
       stripeBand.position.y = -0.1;
       torso.add(stripeBand);
-
-      const glowHem = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.018, 6, 8), trimMat);
-      glowHem.rotation.x = Math.PI / 2;
-      glowHem.rotation.z = Math.PI / 8;
-      glowHem.scale.set(1.15, 0.85, 1.0);
-      glowHem.position.y = -0.22;
-      torso.add(glowHem);
-
-      const tasselGeo = new THREE.CylinderGeometry(0.014, 0.01, 0.11, 5);
-      for (let i = 0; i < 12; i++) {
-        const a = (i / 12) * Math.PI * 2;
-        const tassel = new THREE.Mesh(tasselGeo, i % 2 === 0 ? trimMat : secondaryMat);
-        tassel.position.set(Math.cos(a) * 0.58, -0.28, Math.sin(a) * 0.44);
-        torso.add(tassel);
-      }
       break;
     }
     case 'vest': {
       for (const s of [-1, 1]) {
-        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.56, 0.50), secondaryMat);
-        strap.position.set(s * 0.21, 0.04, 0);
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.64, 0.28), secondaryMat);
+        strap.position.set(s * 0.16, 0.01, 0);
         torso.add(strap);
       }
       break;
     }
     case 'hoodie': {
-      const hood = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), secondaryMat);
-      hood.scale.set(1.18, 0.72, 0.96);
-      hood.position.set(0, 0.30, 0.18);
+      const hood = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), secondaryMat);
+      hood.scale.set(1.15, 0.65, 0.85);
+      hood.position.set(0, 0.30, 0.14);
       torso.add(hood);
-
-      const hoodRim = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.016, 8, 16), trimMat);
-      hoodRim.scale.set(1.14, 0.88, 1.0);
-      hoodRim.position.set(0, 0.31, 0.20);
-      hoodRim.rotation.x = 0.6;
-      torso.add(hoodRim);
-
       for (const s of [-1, 1]) {
-        const stringMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.22, 6), trimMat);
-        stringMesh.position.set(s * 0.085, 0.14, -0.264);
+        const stringMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.24, 6), trimMat);
+        stringMesh.position.set(s * 0.075, 0.16, -0.148);
         torso.add(stringMesh);
       }
       break;
     }
     case 'racing': {
       for (const s of [-1, 1]) {
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.58, 0.52), secondaryMat);
-        stripe.position.set(s * 0.14, 0.02, 0);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.66, 0.295), secondaryMat);
+        stripe.position.set(s * 0.11, 0.01, 0);
         torso.add(stripe);
       }
       break;
     }
     case 'blazer': {
       for (const s of [-1, 1]) {
-        const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.35, 0.032), secondaryMat);
-        lapel.position.set(s * 0.155, 0.11, -0.26);
+        const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.34, 0.022), secondaryMat);
+        lapel.position.set(s * 0.13, 0.14, -0.148);
         lapel.rotation.z = s * 0.24;
         torso.add(lapel);
       }
-      const pocketSq = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.026), trimMat);
-      pocketSq.position.set(0.185, 0.1, -0.264);
+      const pocketSq = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.038, 0.02), trimMat);
+      pocketSq.position.set(0.155, 0.10, -0.15);
       torso.add(pocketSq);
       break;
     }
@@ -842,9 +829,9 @@ function attachShadesToHead(headGroup: THREE.Group, shades: ShadeItem): void {
   if (shades.style === 'none') return;
 
   const shadesGroup = new THREE.Group();
-  // Head faces -Z (wider classic Pegman head radius = 0.285, front at z ≈ -0.272)
-  shadesGroup.position.set(0, 0.032, -0.272);
-  shadesGroup.scale.setScalar(1.07);
+  // Head faces -Z (iconic circular flat-3D Pegman head radius = 0.325, Z-scale = 0.74 -> front at z ≈ -0.242)
+  shadesGroup.position.set(0, 0.035, -0.244);
+  shadesGroup.scale.set(1.18, 1.16, 0.92);
 
   const frameMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(shades.frameColor),
@@ -1224,7 +1211,7 @@ function createSmoothFlameMaterial(
 
 function attachHairToHead(headGroup: THREE.Group, hair: HairStyleItem): HairAnimRig {
   const hairGroup = new THREE.Group();
-  hairGroup.position.set(0, 0.192, 0.01);
+  hairGroup.position.set(0, 0.215, 0.005);
   headGroup.add(hairGroup);
 
   const flameTongues: FlameTongueData[] = [];
@@ -1252,14 +1239,14 @@ function attachHairToHead(headGroup: THREE.Group, hair: HairStyleItem): HairAnim
     hair.isFlaming ? 1.65 : 0.65,
     hair.isFlaming ? 6.8 : 3.8
   );
-  flameLight.position.set(0, 0.44, 0.08);
+  flameLight.position.set(0, 0.48, 0.06);
   headGroup.add(flameLight);
 
   if (hair.isFlaming) {
     // Sleek Version-2 smooth glowing teardrop flame hair (ONE sculpted plume + warm core + silky aura!)
     const plumeGeo = createSmoothFlamePlumeGeometry();
 
-    // Snug glowing crown hairline cap hugging the classic Pegman rounded 3D scalp cleanly
+    // Snug glowing crown hairline cap hugging the exact flat-3D circular Pegman head cleanly
     const capMat = new THREE.MeshStandardMaterial({
       color: midColor,
       emissive: coreColor,
@@ -1268,11 +1255,11 @@ function attachHairToHead(headGroup: THREE.Group, hair: HairStyleItem): HairAnim
       metalness: 0.06,
     });
     const capMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.292, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.46),
+      new THREE.SphereGeometry(0.33, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.42),
       capMat
     );
-    capMesh.scale.set(1.02, 0.94, 0.96);
-    capMesh.position.set(0, -0.188, -0.01);
+    capMesh.scale.set(1.0, 0.96, 0.75);
+    capMesh.position.set(0, -0.212, -0.005);
     hairGroup.add(capMesh);
 
     const innerShader = createSmoothFlameMaterial(coreColor, midColor, tipColor, 0.96, false);
@@ -1527,10 +1514,10 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   boardGroup.position.y = 0.22;
   group.add(boardGroup);
 
-  // 2. Authentic Classic Wide-Bodied Google Maps Pegman (Plain Leather Jacket + Shades + Blue Jeans + Boots!)
+  // 2. Exact Google Maps Pegman Flat-3D Shape (Big Circular Head, Straight Rectangular Body & Legs, Flush Rounded-Pill Arms!)
   const bodyRoot = new THREE.Group();
   bodyRoot.position.y = 0.38;
-  bodyRoot.scale.set(1.06, 1.04, 1.06);
+  bodyRoot.scale.set(1.04, 1.04, 1.04);
   group.add(bodyRoot);
 
   // Center-of-mass pivot so aerial flips & windmills spin around the character cleanly
@@ -1541,12 +1528,12 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   const bodyMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(gear.body.color),
     emissive: new THREE.Color(gear.body.emissive),
-    emissiveIntensity: 0.18,
+    emissiveIntensity: 0.16,
     metalness: gear.body.metalness,
     roughness: gear.body.roughness,
   });
 
-  // Authentic Classic Indigo Blue Denim Jeans material
+  // Classic Indigo Blue Denim Jeans material
   const jeansMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#244c84'),
     roughness: 0.84,
@@ -1568,7 +1555,7 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
     metalness: 0.85,
   });
 
-  // Classic Sturdy Dark Leather Boots + Rugged Treaded Lug Sole (no neon!)
+  // Classic Sturdy Dark Leather Boots + Rugged Dark Rubber Sole (matching Pegman's straight blocky foot silhouette!)
   const bootLeatherMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#231812'),
     roughness: 0.54,
@@ -1584,80 +1571,80 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   pelvis.position.y = -0.24;
   centerPivot.add(pelvis);
 
-  // Wide classic Pegman denim hip/waist block + dark leather belt + metallic buckle
+  // Straight rectangular flat-3D denim hip/waist block (exact 0.58 width flush with torso & legs!)
   const jeansPelvis = new THREE.Mesh(
-    createPegmanTorsoGeometry(0.71, 0.68, 0.17, 0.28, 0.068),
+    createPegmanTorsoGeometry(0.585, 0.585, 0.145, 0.225, 0.02, 0.012, 0.012),
     jeansMat
   );
-  jeansPelvis.position.y = 0.02;
+  jeansPelvis.position.y = 0.015;
   jeansPelvis.castShadow = true;
   pelvis.add(jeansPelvis);
 
   const beltMesh = new THREE.Mesh(
-    createPegmanTorsoGeometry(0.73, 0.72, 0.058, 0.295, 0.026),
+    createPegmanTorsoGeometry(0.60, 0.60, 0.048, 0.236, 0.014, 0.01, 0.01),
     beltLeatherMat
   );
-  beltMesh.position.y = 0.075;
+  beltMesh.position.y = 0.068;
   pelvis.add(beltMesh);
 
-  const buckleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.052, 0.03), beltBuckleMat);
-  buckleMesh.position.set(0, 0.075, -0.175);
+  const buckleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.046, 0.022), beltBuckleMat);
+  buckleMesh.position.set(0, 0.068, -0.132);
   pelvis.add(buckleMesh);
 
-  // Helper to build authentic wider classic Pegman leg in BLUE JEANS + STURDY DARK BOOTS
+  // Helper to build exact straight rectangular flat-3D Pegman legs (outer edges 100% flush with torso!)
+  // Left leg: x = -0.175 (spans -0.292 to -0.058), Right leg: x = +0.175 (spans +0.058 to +0.292) -> crisp 0.116 center gap!
   const makeLeg = (xSign: number) => {
     const hip = new THREE.Group();
-    hip.position.set(xSign * 0.21, -0.02, 0);
+    hip.position.set(xSign * 0.175, -0.03, 0);
 
-    // Classic blue denim thigh
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.132, 0.20, 8, 16), jeansMat);
-    thigh.scale.set(1.02, 1.0, 0.92);
-    thigh.position.y = -0.14;
+    // Straight flat-3D rectangular blue denim thigh column
+    const thigh = new THREE.Mesh(
+      createPegmanTorsoGeometry(0.232, 0.232, 0.26, 0.215, 0.016, 0.01, 0.01),
+      jeansMat
+    );
+    thigh.position.y = -0.135;
     thigh.castShadow = true;
     hip.add(thigh);
 
     const knee = new THREE.Group();
-    knee.position.y = -0.29;
+    knee.position.y = -0.265;
     hip.add(knee);
 
-    // Classic blue denim lower leg + subtle rolled denim cuff above the boot
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.122, 0.18, 8, 16), jeansMat);
-    shin.scale.set(1.02, 1.0, 0.92);
-    shin.position.y = -0.12;
+    // Straight flat-3D rectangular blue denim lower leg column + crisp denim cuff
+    const shin = new THREE.Mesh(
+      createPegmanTorsoGeometry(0.230, 0.230, 0.21, 0.212, 0.016, 0.01, 0.01),
+      jeansMat
+    );
+    shin.position.y = -0.105;
     shin.castShadow = true;
     knee.add(shin);
 
-    const jeanCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.126, 0.128, 0.048, 14), jeansCuffMat);
-    jeanCuff.scale.set(1.02, 1.0, 0.94);
-    jeanCuff.position.y = -0.215;
+    const jeanCuff = new THREE.Mesh(
+      createPegmanTorsoGeometry(0.236, 0.236, 0.04, 0.218, 0.01, 0.008, 0.008),
+      jeansCuffMat
+    );
+    jeanCuff.position.y = -0.205;
     knee.add(jeanCuff);
 
-    // Sturdy classic dark leather boot (ankle shaft + rounded vamp + toe box + heavy lug sole)
+    // Blocky flat-3D dark leather boot flush with the straight Pegman leg silhouette
     const boot = new THREE.Group();
-    boot.position.set(0, -0.285, -0.045);
+    boot.position.set(0, -0.285, -0.025);
 
-    const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.114, 0.118, 0.11, 14), bootLeatherMat);
-    bootShaft.position.set(0, 0.045, 0.038);
-    bootShaft.castShadow = true;
-    boot.add(bootShaft);
-
-    const bootBody = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.115, 0.30), bootLeatherMat);
-    bootBody.position.set(0, -0.005, 0.0);
+    const bootBody = new THREE.Mesh(
+      createPegmanTorsoGeometry(0.234, 0.238, 0.135, 0.27, 0.016, 0.01, 0.01),
+      bootLeatherMat
+    );
+    bootBody.position.set(0, 0.005, 0.0);
     bootBody.castShadow = true;
     boot.add(bootBody);
 
-    const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.112, 12, 10), bootLeatherMat);
-    bootToe.scale.set(1.0, 0.56, 0.95);
-    bootToe.position.set(0, -0.012, -0.135);
+    const bootToe = new THREE.Mesh(new THREE.BoxGeometry(0.218, 0.075, 0.085), bootLeatherMat);
+    bootToe.position.set(0, -0.022, -0.145);
     boot.add(bootToe);
 
-    const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.042, 0.34), bootSoleMat);
+    const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.036, 0.34), bootSoleMat);
     bootSole.position.set(0, -0.068, -0.015);
     boot.add(bootSole);
-
-    const bootHeel = new THREE.Mesh(new THREE.BoxGeometry(0.235, 0.025, 0.11), bootSoleMat);
-    bootHeel.position.set(0, -0.09, 0.10);
-    boot.add(bootHeel);
 
     knee.add(boot);
 
@@ -1668,48 +1655,50 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
 
-  // Torso (wider, unmistakable classic Google Maps Pegman silhouette!)
+  // Straight-sided flat-3D rectangular Pegman Torso (exact vertical continuity with the legs!)
   const torso = new THREE.Group();
-  torso.position.y = 0.34;
+  torso.position.y = 0.37;
   pelvis.add(torso);
 
   const torsoMesh = new THREE.Mesh(
-    createPegmanTorsoGeometry(0.76, 0.70, 0.56, 0.28, 0.095),
+    createPegmanTorsoGeometry(0.585, 0.585, 0.66, 0.22, 0.024, 0.085, 0.015),
     bodyMat
   );
   torsoMesh.position.y = 0.01;
   torsoMesh.castShadow = true;
   torso.add(torsoMesh);
 
-  // Classic sturdy yellow Pegman neck connecting wide shoulders to round head
-  const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.145, 0.12, 14), bodyMat);
-  neckMesh.scale.set(1.04, 1.0, 0.94);
-  neckMesh.position.y = 0.33;
-  torso.add(neckMesh);
-
-  // Articulated Wider Classic Pegman Arms + rounded yellow Pegman mitten hands (clean — no neon!)
+  // Flush close-hugging flat-3D Pegman Arms with semicircular rounded yellow pill hand tips!
+  // Positioned right against the ±0.295 jacket edges so arms hug the body just like the reference image!
   const makeArm = (xSign: number) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(xSign * 0.455, 0.21, 0);
+    shoulder.position.set(xSign * 0.372, 0.265, 0);
 
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.106, 0.18, 6, 12), bodyMat);
-    upper.scale.set(1.0, 1.0, 0.92);
-    upper.position.y = -0.13;
+    const upper = new THREE.Mesh(
+      createPegmanArmSlabGeometry(0.15, 0.30, 0.17, true, false, 0.018),
+      bodyMat
+    );
+    upper.position.y = -0.125;
     upper.castShadow = true;
     shoulder.add(upper);
 
     const forearm = new THREE.Group();
-    forearm.position.y = -0.26;
+    forearm.position.y = -0.275;
     shoulder.add(forearm);
 
-    const lower = new THREE.Mesh(new THREE.CapsuleGeometry(0.094, 0.16, 6, 12), bodyMat);
-    lower.scale.set(1.0, 1.0, 0.92);
-    lower.position.y = -0.11;
+    const lower = new THREE.Mesh(
+      createPegmanArmSlabGeometry(0.146, 0.23, 0.165, false, false, 0.016),
+      bodyMat
+    );
+    lower.position.y = -0.095;
     forearm.add(lower);
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.112, 12, 10), bodyMat);
-    hand.scale.set(1.0, 1.0, 0.92);
-    hand.position.y = -0.255;
+    // Classic semicircular rounded-pill Pegman hand tip emerging cleanly from sleeve cuff!
+    const hand = new THREE.Mesh(
+      createPegmanArmSlabGeometry(0.148, 0.16, 0.162, false, true, 0.018),
+      bodyMat
+    );
+    hand.position.y = -0.245;
     hand.castShadow = true;
     forearm.add(hand);
 
@@ -1720,36 +1709,36 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   const leftArm = makeArm(-1);
   const rightArm = makeArm(1);
 
-  // Attach plain regular leather jacket (no designs!) with full sleeves onto wider Pegman torso & arms
+  // Attach plain regular black leather jacket (zero designs!) flush onto the flat-3D Pegman torso & arms
   attachJacketToTorso(torso, gear.jacket, leftArm.shoulder, rightArm.shoulder, leftArm.forearm, rightArm.forearm);
 
-  // Head Group (iconic wider-ratio rounded Google Maps Pegman head + shades + sleek glowing flame hair!)
+  // Head Group — BIG iconic circular flat-3D Pegman head sitting DIRECTLY atop the flat shoulders (NO skinny neck!)
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.605, 0);
+  headGroup.position.set(0, 0.675, 0);
   torso.add(headGroup);
 
-  const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.285, 26, 22), bodyMat);
-  headMesh.scale.set(1.02, 1.0, 0.96);
+  const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.325, 32, 24), bodyMat);
+  headMesh.scale.set(1.0, 1.0, 0.74);
   headMesh.castShadow = true;
   headGroup.add(headMesh);
 
-  // Classic friendly Pegman eyes + smile seated cleanly on the rounded 3D face (-Z)
+  // Classic friendly Pegman eyes + smile seated cleanly on the flat-3D circular face (-Z front at z ≈ -0.24)
   const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0b0d14, roughness: 0.12, metalness: 0.2 });
   const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 10), eyeMat);
-    eye.position.set(s * 0.098, 0.036, -0.258);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.040, 10, 10), eyeMat);
+    eye.position.set(s * 0.105, 0.038, -0.222);
     headGroup.add(eye);
 
     const glint = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), glintMat);
-    glint.position.set(s * 0.088, 0.050, -0.286);
+    glint.position.set(s * 0.094, 0.052, -0.252);
     headGroup.add(glint);
   }
 
   // Cheerful Pegman grin arc
-  const smileGeo = new THREE.TorusGeometry(0.078, 0.015, 8, 16, Math.PI * 0.85);
+  const smileGeo = new THREE.TorusGeometry(0.082, 0.016, 8, 16, Math.PI * 0.85);
   const smile = new THREE.Mesh(smileGeo, eyeMat);
-  smile.position.set(0, -0.062, -0.260);
+  smile.position.set(0, -0.068, -0.224);
   smile.rotation.z = Math.PI * 1.075;
   headGroup.add(smile);
 
@@ -1778,10 +1767,10 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
     pelvis.position.set(0, -0.24, 0);
     pelvis.rotation.set(0, 0, 0);
 
-    torso.position.set(0, 0.34, 0);
+    torso.position.set(0, 0.37, 0);
     torso.rotation.set(0, 0, 0);
 
-    headGroup.position.set(0, 0.605, 0);
+    headGroup.position.set(0, 0.675, 0);
     headGroup.rotation.set(0, 0, 0);
 
     leftLeg.hip.rotation.set(0, 0, 0);
@@ -1958,29 +1947,30 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
         boardGroup.rotation.y = carveYaw;
         boardGroup.rotation.x = airborne ? 0.16 : -speedRatio * 0.05;
 
-        // Stylish athletic sideways surf stance!
-        pelvis.rotation.y = -0.42 + carveYaw * 0.5;
+        // Keep iconic straight-legged close-armed Pegman silhouette when idling (Workshop),
+        // and open smoothly into an athletic carving stance as speed climbs on the highway!
+        const surfIntensity = THREE.MathUtils.clamp((speedRatio - 0.12) / 0.55, 0, 1);
+
+        pelvis.rotation.y = (-0.40 * surfIntensity) + carveYaw * 0.5;
         pelvis.rotation.z = carveRoll * 0.7;
-        pelvis.position.y = -0.27 - Math.abs(leanX) * 0.05;
+        pelvis.position.y = -0.24 - 0.04 * surfIntensity - Math.abs(leanX) * 0.05;
 
-        // Wide bent knees locked onto traffic-sign surfboard
-        leftLeg.hip.rotation.set(-0.34, 0, -0.22);
-        leftLeg.knee.rotation.x = 0.62;
-        rightLeg.hip.rotation.set(0.28, 0, 0.22);
-        rightLeg.knee.rotation.x = 0.42;
+        leftLeg.hip.rotation.set(-0.28 * surfIntensity, 0, -0.04 - 0.14 * surfIntensity);
+        leftLeg.knee.rotation.x = 0.52 * surfIntensity;
+        rightLeg.hip.rotation.set(0.24 * surfIntensity, 0, 0.04 + 0.14 * surfIntensity);
+        rightLeg.knee.rotation.x = 0.36 * surfIntensity;
 
-        // Torso leans into carve, head looks forward down the neon highway!
-        torso.rotation.x = -0.14 - speedRatio * 0.12;
+        torso.rotation.x = -0.10 * surfIntensity - speedRatio * 0.10;
         torso.rotation.z = carveRoll * 0.55;
-        headGroup.rotation.y = 0.4 + leanX * 0.2;
-        headGroup.rotation.x = Math.sin(time * 8) * 0.04;
+        headGroup.rotation.y = 0.38 * surfIntensity + leanX * 0.2;
+        headGroup.rotation.x = Math.sin(time * 5) * 0.03;
 
-        // Expressive surf balance arms
-        const armWave = Math.sin(time * (5 + speedRatio * 4)) * 0.14;
-        leftArm.shoulder.rotation.set(0.15, 0, -1.08 + armWave - leanX * 0.35);
-        leftArm.forearm.rotation.set(-0.35, 0, -0.2);
-        rightArm.shoulder.rotation.set(-0.2, 0, 1.02 - armWave - leanX * 0.35);
-        rightArm.forearm.rotation.set(-0.45, 0, 0.25);
+        // Arms hug close alongside Pegman's torso (exact reference shape!) when idle, flare for balance at speed
+        const armWave = Math.sin(time * (4.2 + speedRatio * 4)) * (0.04 + 0.10 * surfIntensity);
+        leftArm.shoulder.rotation.set(0.12 * surfIntensity, 0, -0.07 - 0.78 * surfIntensity + armWave - leanX * 0.32);
+        leftArm.forearm.rotation.set(-0.28 * surfIntensity, 0, -0.12 * surfIntensity);
+        rightArm.shoulder.rotation.set(-0.15 * surfIntensity, 0, 0.07 + 0.74 * surfIntensity - armWave - leanX * 0.32);
+        rightArm.forearm.rotation.set(-0.35 * surfIntensity, 0, 0.14 * surfIntensity);
         break;
       }
 

@@ -283,8 +283,8 @@ export class WorkshopUI {
     this.scene = scene;
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 80);
-    camera.position.set(0, 2.2, 4.7);
-    camera.lookAt(0, 1.32, 0);
+    camera.position.set(0, 2.38, 5.45);
+    camera.lookAt(0, 1.48, 0);
     this.camera = camera;
 
     const renderer = new THREE.WebGLRenderer({
@@ -589,10 +589,10 @@ export class WorkshopUI {
       const animState = {
         dt,
         time: this.elapsedTime,
-        speedRatio: this.sprintMode || this.activePreview ? 0.92 : 0.48,
+        speedRatio: this.sprintMode || this.activePreview ? 0.92 : 0.08,
         leanX: this.sprintMode
           ? Math.sin(this.elapsedTime * 3.0) * 0.08
-          : Math.sin(this.elapsedTime * 1.4) * 0.18,
+          : Math.sin(this.elapsedTime * 1.4) * 0.04,
         airborne,
         animType,
         animProgress,
