@@ -594,6 +594,7 @@ export class GameEngine {
   private heldItem: HeldTrackItem | null = null;
   private duckSlideTimer = 0;
   private duckSlideAnim: 'roll' | 'slide_front' | 'slide_back' = 'roll';
+  private pendingAirRoll = false;
   private slideToggle = false;
   private slideSparkTimer = 0;
   private chaserRig: ChaserRig | null = null;
@@ -858,6 +859,11 @@ export class GameEngine {
     }
 
     if (!this.airborne) {
+      // Subway Surfers instant jump-cancel out of a roll or board-slide!
+      this.duckSlideTimer = 0;
+      this.pendingAirRoll = false;
+      this.activeTrick = null;
+
       // Check if player is currently near/on a ramp lip for a SUPER LAUNCH!
       const rampBonus = this.getNearRampLipBonus();
       const crouchBonus = 1 + clamp(this.crouchCharge, 0, 1) * 0.18;
@@ -926,7 +932,19 @@ export class GameEngine {
   public triggerDuckOrSlide(preferBack?: boolean): void {
     if (this.activeMode !== 'run' || this.paused) return;
     if (this.phase !== 'racing' && this.phase !== 'snatch_zone') return;
-    if (this.airborne || this.grindingRamp || this.activeWallRun || this.bailTimer > 0) return;
+    if (this.grindingRamp || this.activeWallRun || this.bailTimer > 0) return;
+
+    // Subway Surfers Fast Air-Drop Slam -> Chains immediately into a Duck-Roll / Board-Slide on landing!
+    if (this.airborne) {
+      if (this.boardActive && this.specialBoardType === 'jet') return;
+      this.vy = Math.min(this.vy, -38);
+      this.pendingAirRoll = true;
+      this.activeTrick = null;
+      this.comboBuffer = [];
+      this.comboBufferTimer = 0;
+      this.spawnBurst(this.px, this.py + 0.2, this.pz, 8, ['#00f5ff', '#ffe600'], 6);
+      return;
+    }
 
     if (this.boardActive) {
       // On Traffic-Sign Surfboard -> Alternate or steer FRONT-DOWN / BACK-DOWN low power-slide!
@@ -1135,19 +1153,71 @@ export class GameEngine {
     this.chaserActive = null;
   }
 
+  private explodeBoardSave(calloutText: string): void {
+    // ── SUBWAY SURFERS HOVERBOARD EXPLOSION SAVE ─────────────────────────────
+    // Direct hit while riding a board EXPLODES the board, clears nearby obstacles,
+    // shakes off any chaser, drops you cleanly back on foot with brief invuln, and YOU KEEP PLAYING!
+    const glow = this.resolvedGear?.board.neonGlow || '#00f5ff';
+    this.boardActive = false;
+    this.boardTimeLeft = 0;
+    this.specialBoardType = 'normal';
+    this.boardShieldReady = false;
+    this.continueInvulnTimer = 2.2;
+    this.stumbleGraceTimer = 2.2;
+    this.stumbleWindowLeft = 0;
+    this.clearChaser();
+    this.bailTimer = 0;
+    this.duckSlideTimer = 0;
+    this.pendingAirRoll = false;
+    this.activeTrick = null;
+    this.activeAnim = 'run';
+    this.speed = Math.max(this.baseCruiseSpeed * 0.92, this.speed);
+    this.camShake = Math.max(this.camShake, 0.42);
+
+    // Massive double shockwave + fiery/neon board explosion burst!
+    audioEngine.playBoardShieldBreak();
+    audioEngine.playCrash();
+    this.spawnShockwave(this.px, this.py + 0.5, this.pz, '#ff6a00', 7.2);
+    this.spawnShockwave(this.px, this.py + 0.65, this.pz, glow, 5.4);
+    this.spawnBurst(
+      this.px,
+      this.py + 0.7,
+      this.pz,
+      46,
+      ['#ff6a00', '#ffbe0b', '#ff006e', glow, '#ffffff'],
+      15
+    );
+
+    // Blast away nearby obstacles ahead (36m blast radius, just like Subway Surfers hoverboard explosion!)
+    for (const b of this.barriers) {
+      if (!b.hit && b.z <= this.pz + 6 && b.z >= this.pz - 36) {
+        b.hit = true;
+        b.mesh.visible = false;
+        this.spawnBurst(b.x, 0.9, b.z, 12, ['#ff6a00', '#ffbe0b', glow], 9);
+      }
+    }
+    for (const d of this.drones) {
+      if (d.z <= this.pz + 6 && d.z >= this.pz - 36) {
+        d.hitCooldown = 2.8;
+      }
+    }
+    for (const fan of this.rabidFans) {
+      if (fan.state === 'chasing' && Math.abs(fan.z - this.pz) < 28) {
+        fan.state = 'knocked';
+        fan.stateTimer = 0;
+      }
+    }
+
+    this.pushCallout(calloutText, '💥', '#ffbe0b');
+    this.emitHudSnapshot();
+  }
+
   private handleStumbleOrCatch(reason: string, color: string): void {
     if (this.continueInvulnTimer > 0) return;
 
-    // Board Shield absorbs one hit cleanly without stumbling!
-    if (this.boardActive && this.boardShieldReady) {
-      this.boardShieldReady = false;
-      this.camShake = Math.max(this.camShake, 0.2);
-      const glow = this.resolvedGear?.board.neonGlow || '#00f5ff';
-      audioEngine.playBoardShieldBreak();
-      this.spawnShockwave(this.px, this.py + 0.5, this.pz, glow, 4.2);
-      this.spawnBurst(this.px, this.py + 0.6, this.pz, 20, [glow, '#ffffff', '#ffd700'], 11);
-      this.pushCallout('🛡️ BOARD SHIELD SAVED YOU!', '🛡️', glow);
-      this.emitHudSnapshot();
+    // Subway Surfers style: if hit while on board, the board EXPLODES and saves you!
+    if (this.boardActive) {
+      this.explodeBoardSave('💥 BOARD EXPLODED! SAVED YOUR RUN!');
       return;
     }
 
@@ -1596,7 +1666,7 @@ export class GameEngine {
 
     if (code === 'Space') {
       const now = performance.now();
-      const isDoubleTap = now - this.lastSpaceTapMs <= 340;
+      const isDoubleTap = now - this.lastSpaceTapMs <= 450;
       this.lastSpaceTapMs = now;
       if (
         isDoubleTap &&
@@ -2793,6 +2863,7 @@ export class GameEngine {
     this.boardShieldReady = false;
     this.heldItem = null;
     this.duckSlideTimer = 0;
+    this.pendingAirRoll = false;
     this.duckSlideAnim = 'roll';
     this.slideSparkTimer = 0;
     this.stumbleWindowLeft = 0;
@@ -2901,6 +2972,7 @@ export class GameEngine {
   private updateRun(realDt: number): void {
     const stop = this.currentStop;
     if (!stop || !this.playerRig) return;
+    this.playerRig.group.visible = true;
 
     // Timers running in real time (UI callouts, rabid fan alerts, combo buffer, bullet-time duration)
     if (this.calloutTimer > 0) {
@@ -3387,9 +3459,9 @@ export class GameEngine {
             ? this.onSidetrackSide * 12.8
             : this.laneXs[this.currentLane + 1];
       const diff = targetX - this.px;
-      const snapSpeed = this.airborne ? 15.8 : 17.5;
-      const desiredVx = clamp(diff * snapSpeed, -30, 30);
-      this.vx = lerp(this.vx, desiredVx, clamp(simDt * 18, 0, 1));
+      const snapSpeed = this.airborne ? 21.5 : 24.0;
+      const desiredVx = clamp(diff * snapSpeed, -40, 40);
+      this.vx = lerp(this.vx, desiredVx, clamp(simDt * 24, 0, 1));
       this.px += this.vx * simDt;
       if (Math.abs(targetX - this.px) < 0.04) {
         this.px = targetX;
@@ -3692,12 +3764,18 @@ export class GameEngine {
 
     // 8. Update Player Rig Pose
     const animProgress =
-      this.activeTrick || this.activeAnim === 'board_deploy'
+      this.activeTrick ||
+      this.activeAnim === 'board_deploy' ||
+      this.activeAnim === 'roll' ||
+      this.activeAnim === 'slide_front' ||
+      this.activeAnim === 'slide_back'
         ? clamp(this.animTimer / Math.max(0.05, this.animDuration), 0, 1)
         : this.activeAnim === 'bail'
           ? clamp(1 - this.bailTimer / 0.45, 0, 1)
           : 0;
 
+    this.playerRig.group.visible =
+      this.continueInvulnTimer <= 0 || Math.floor(this.worldTime * 16) % 2 === 0;
     this.playerRig.group.position.set(this.px, this.py, this.pz);
     this.playerRig.group.rotation.set(0, 0, 0);
     this.playerRig.update({
@@ -3981,7 +4059,10 @@ export class GameEngine {
     this.comboCount = 0;
     this.comboPoints = 0;
     this.activeTrick = null;
-    if (this.bailTimer <= 0 && this.activeAnim !== 'board_deploy') {
+    if (this.pendingAirRoll) {
+      this.pendingAirRoll = false;
+      this.triggerDuckOrSlide();
+    } else if (this.bailTimer <= 0 && this.activeAnim !== 'board_deploy') {
       this.activeAnim = this.getDefaultGroundAnim();
     }
     this.emitHudSnapshot();
@@ -4390,22 +4471,23 @@ export class GameEngine {
         b.mesh.visible = false;
         const lateralDist = Math.abs(this.px - b.x);
         if (lateralDist < 0.85 && this.continueInvulnTimer <= 0) {
-          // Direct Center Hit! Shield saves once, otherwise ends race into 10-second Continue Timer!
-          if (this.boardActive && this.boardShieldReady) {
-            this.handleStumbleOrCatch('🛡️ SHIELDED BARRIER!', '#00f5ff');
+          // Direct Center Hit! On board -> Board EXPLODES and saves you so you keep playing!
+          if (this.boardActive) {
+            this.explodeBoardSave('💥 BOARD EXPLODED! SAVED FROM BARRIER!');
+            continue;
           } else {
             this.triggerContinuePrompt('💥 DIRECT BARRIER CRASH!');
             return;
           }
         } else {
-          // Near-Hit Clip -> Stumble + Police/Dog/Fire Dragon Chase (2nd stumble in 6s -> Continue Timer!)
+          // Near-Hit Clip -> On board explodes board or on foot triggers Stumble + Chase!
           this.handleStumbleOrCatch('NEAR-HIT STUMBLE!', '#ff006e');
           this.spawnBurst(b.x, 0.9, b.z, 24, ['#ffb703', '#ff006e', '#ffffff'], 11);
         }
       }
     }
 
-    // 4. Patrolling Security Drones (Roll/Slide under beam, Jump over, Near-Hit = Stumble+Chase, Direct-Hit = Continue!)
+    // 4. Patrolling Security Drones (Roll/Slide under beam, Jump over, Board Explodes & Saves on Direct Hit!)
     for (const d of this.drones) {
       if (d.hitCooldown > 0) d.hitCooldown -= simDt;
       if (Math.abs(d.z - this.pz) > 180) continue;
@@ -4442,8 +4524,9 @@ export class GameEngine {
 
         const lateralDist = Math.abs(this.px - d.x);
         if (lateralDist < 0.72 && this.continueInvulnTimer <= 0) {
-          if (this.boardActive && this.boardShieldReady) {
-            this.handleStumbleOrCatch('🛡️ SHIELDED DRONE BEAM!', '#00f5ff');
+          if (this.boardActive) {
+            this.explodeBoardSave('💥 BOARD EXPLODED! SAVED FROM DRONE!');
+            continue;
           } else {
             audioEngine.playDroneWarning();
             this.triggerContinuePrompt('🚨 DIRECT DRONE BEAM HIT!');
@@ -4563,13 +4646,9 @@ export class GameEngine {
   }
 
   private applyHazardStumble(message: string, color: string): boolean {
-    if (this.boardActive && this.boardShieldReady) {
-      this.boardShieldReady = false;
-      this.camShake = Math.max(this.camShake, 0.28);
-      audioEngine.playBoardShieldBreak();
-      this.spawnShockwave(this.px, this.py + 0.8, this.pz, '#00f5ff', 4.4);
-      this.spawnBurst(this.px, this.py + 0.9, this.pz, 26, ['#00f5ff', '#a5f3fc', '#ffffff'], 12);
-      this.pushCallout('🛡️ BOARD SHIELD ABSORBED HIT!', '🛡️', '#00f5ff');
+    if (this.continueInvulnTimer > 0) return false;
+    if (this.boardActive) {
+      this.explodeBoardSave('💥 BOARD EXPLODED! SAVED YOUR RUN!');
       return false;
     }
 

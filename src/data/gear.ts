@@ -448,11 +448,11 @@ export const HAIR_STYLES: HairStyleItem[] = [
 export const SHADES: ShadeItem[] = [
   {
     id: 'aviator_neon',
-    name: 'Neon Aviators',
+    name: 'Classic Black Shades',
     style: 'aviator',
-    frameColor: '#ffd700',
-    lensColor: '#120829',
-    glowColor: '#ff6d00',
+    frameColor: '#181a20',
+    lensColor: '#090b10',
+    glowColor: '#111622',
     price: 0,
   },
   {
@@ -541,11 +541,11 @@ export const SHADES: ShadeItem[] = [
 export const JACKETS: JacketItem[] = [
   {
     id: 'flame_moto',
-    name: 'Inferno Moto Jacket',
+    name: 'Classic Black Leather Jacket',
     style: 'moto',
-    primaryColor: '#1a1025',
-    secondaryColor: '#ff5400',
-    trimGlow: '#ff9e00',
+    primaryColor: '#151519',
+    secondaryColor: '#1c1c22',
+    trimGlow: '#323640',
     price: 0,
   },
   {
