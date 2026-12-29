@@ -6,7 +6,7 @@ export interface GameHUDCallbacks {
   onToggleMusic: () => void;
   onJump: () => void;
   onDeployBoard?: () => void;
-  onUseItem?: () => void;
+  onUseItem?: (dir?: 'forward' | 'backward') => void;
   onAcceptContinue?: () => void;
   onDeclineContinue?: () => void;
   onTrickDir: (dir: TrickDir) => void;
@@ -91,9 +91,10 @@ export class GameHUD {
   private musicBtnEl!: HTMLButtonElement;
   private pauseBtnEl!: HTMLButtonElement;
 
-  // Brief transparent start countdown & tiny corner snatch trigger (ZERO text popups!)
+  // Brief transparent start countdown & tiny corner snatch/attack triggers (ZERO text popups!)
   private countdownEl!: HTMLDivElement;
   private rivalPromptBtn!: HTMLButtonElement;
+  private attackDockEl!: HTMLDivElement;
 
   // Diff caches
   private lastPlaceText = '';
@@ -234,6 +235,27 @@ export class GameHUD {
     });
     this.rootEl.appendChild(this.rivalPromptBtn);
 
+    // ── TRANSPARENT CORNER SAME-LANE ATTACK DOCK (Only visible when holding an item!) ─
+    this.attackDockEl = document.createElement('div');
+    this.attackDockEl.className = 'hud-attack-dock hidden';
+    this.attackDockEl.innerHTML = `
+      <button type="button" class="hud-attack-btn fwd" data-atk="forward" title="Throw Forward in Same Lane [X / F]">
+        <span>⬆️</span><small>THROW</small>
+      </button>
+      <button type="button" class="hud-attack-btn back" data-atk="backward" title="Drop Behind in Same Lane [C / V]">
+        <span>⬇️</span><small>DROP</small>
+      </button>
+    `;
+    this.attackDockEl.addEventListener('pointerdown', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-atk]');
+      if (!btn) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      const dir = btn.dataset.atk === 'backward' ? 'backward' : 'forward';
+      this.callbacks.onUseItem?.(dir);
+    });
+    this.rootEl.appendChild(this.attackDockEl);
+
     // ── 10-SECOND CONTINUE COUNTDOWN OVERLAY (Ready for Ad / Pay Option!) ───
     this.continueOverlayEl = document.createElement('div');
     this.continueOverlayEl.className = 'continue-overlay hidden';
@@ -367,10 +389,12 @@ export class GameHUD {
     if (itemKey !== this.lastItemKey) {
       this.lastItemKey = itemKey;
       if (item) {
-        this.itemChipBtn.textContent = `${item.emoji} ${item.action} [X]`;
+        this.itemChipBtn.textContent = `${item.emoji} [X]⬆️ [C]⬇️`;
         this.itemChipBtn.classList.remove('hidden');
+        this.attackDockEl.classList.remove('hidden');
       } else {
         this.itemChipBtn.classList.add('hidden');
+        this.attackDockEl.classList.add('hidden');
       }
     }
 

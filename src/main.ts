@@ -828,7 +828,7 @@ class NeonPegmanApp {
       },
       onJump: () => this.gameEngine?.triggerJump(),
       onDeployBoard: () => this.gameEngine?.triggerBoardDeploy(),
-      onUseItem: () => this.gameEngine?.triggerUseItem(),
+      onUseItem: (dir) => this.gameEngine?.triggerUseItem(dir),
       onAcceptContinue: () => this.gameEngine?.acceptContinue(),
       onDeclineContinue: () => this.gameEngine?.declineContinue(),
       onTrickDir: (dir) => this.gameEngine?.triggerTrickDir(dir),

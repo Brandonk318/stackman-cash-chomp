@@ -611,6 +611,103 @@ function createPegmanArmSlabGeometry(
   return geo;
 }
 
+
+let stackmanCharmTexture: THREE.CanvasTexture | null = null;
+
+function getStackmanCharmTexture(): THREE.CanvasTexture {
+  if (stackmanCharmTexture) return stackmanCharmTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const g = ctx.createLinearGradient(0, 0, 256, 96);
+    g.addColorStop(0, '#fff2a8');
+    g.addColorStop(0.5, '#ffc928');
+    g.addColorStop(1, '#c78a00');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = '#7a5200';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(5, 5, 246, 86);
+    ctx.fillStyle = '#1a1200';
+    ctx.font = '900 44px Arial Black, Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('STACKMAN', 128, 52);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  stackmanCharmTexture = tex;
+  return tex;
+}
+
+// Two gold chains on the chest: one with a "STACKMAN" nameplate charm, one with a stack-of-cash charm.
+function addGoldChains(torso: THREE.Group): void {
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xffcc33,
+    metalness: 0.95,
+    roughness: 0.22,
+    emissive: 0x6b4a00,
+    emissiveIntensity: 0.25,
+  });
+  const chains = new THREE.Group();
+  chains.name = 'goldChains';
+  const z = -0.158;
+
+  const makeChain = (halfTop: number, bottomY: number): void => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-halfTop, 0.315, z + 0.03),
+      new THREE.Vector3(-halfTop * 0.8, 0.2, z),
+      new THREE.Vector3(-halfTop * 0.4, (0.2 + bottomY) * 0.5 - 0.01, z),
+      new THREE.Vector3(0, bottomY, z),
+      new THREE.Vector3(halfTop * 0.4, (0.2 + bottomY) * 0.5 - 0.01, z),
+      new THREE.Vector3(halfTop * 0.8, 0.2, z),
+      new THREE.Vector3(halfTop, 0.315, z + 0.03),
+    ]);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.0085, 6, false), goldMat);
+    chains.add(tube);
+  };
+  makeChain(0.13, 0.13);
+  makeChain(0.17, 0.0);
+
+  // Charm 1: STACKMAN nameplate
+  const plateFace = new THREE.MeshStandardMaterial({
+    map: getStackmanCharmTexture(),
+    metalness: 0.6,
+    roughness: 0.3,
+    emissive: 0x4a3200,
+    emissiveIntensity: 0.3,
+  });
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.016), [
+    goldMat,
+    goldMat,
+    goldMat,
+    goldMat,
+    goldMat,
+    plateFace,
+  ]);
+  plate.position.set(0, 0.095, z - 0.006);
+  chains.add(plate);
+
+  // Charm 2: stack of cash
+  const cashMat = new THREE.MeshStandardMaterial({ color: 0x2e9e4f, metalness: 0.1, roughness: 0.5 });
+  const cashStack = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const bill = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.02, 0.06), cashMat);
+    bill.position.set((i % 2) * 0.004 - 0.002, i * 0.021, 0);
+    cashStack.add(bill);
+  }
+  const band = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.09, 0.066), goldMat);
+  band.position.y = 0.032;
+  cashStack.add(band);
+  cashStack.position.set(0, -0.045, z - 0.012);
+  cashStack.rotation.x = -0.9;
+  chains.add(cashStack);
+
+  torso.add(chains);
+}
+
 function attachJacketToTorso(
   torso: THREE.Group,
   jacket: JacketItem,
@@ -1724,6 +1821,7 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
 
   // Attach plain regular black leather jacket (zero designs!) flush onto the flat-3D Pegman torso & arms
   attachJacketToTorso(torso, gear.jacket, leftArm.shoulder, rightArm.shoulder, leftArm.forearm, rightArm.forearm);
+  addGoldChains(torso);
 
   // Head Group — BIG iconic circular flat-3D Pegman head sitting DIRECTLY atop the flat shoulders (NO skinny neck!)
   const headGroup = new THREE.Group();
@@ -1956,34 +2054,51 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
       }
 
       case 'surf': {
-        boardGroup.rotation.z = carveRoll;
-        boardGroup.rotation.y = carveYaw;
-        boardGroup.rotation.x = airborne ? 0.16 : -speedRatio * 0.05;
+        // Keep iconic upright Pegman silhouette when idling in Workshop (speedRatio <= 0.12),
+        // and drop smoothly into a TRUE SIDEWAYS SURFER STANCE (~72°) when carving the highway!
+        const surfIntensity = THREE.MathUtils.clamp((speedRatio - 0.12) / 0.42, 0, 1);
+        const surfPump = Math.sin(time * (4.8 + speedRatio * 3.5)) * surfIntensity;
 
-        // Keep iconic straight-legged close-armed Pegman silhouette when idling (Workshop),
-        // and open smoothly into an athletic carving stance as speed climbs on the highway!
-        const surfIntensity = THREE.MathUtils.clamp((speedRatio - 0.12) / 0.55, 0, 1);
+        // Authentic surfboard rail carving & nose-up wave riding pitch!
+        boardGroup.rotation.z = carveRoll * (1.0 + 0.42 * surfIntensity);
+        boardGroup.rotation.y = carveYaw * 1.15;
+        boardGroup.rotation.x = airborne
+          ? 0.24
+          : (0.075 + surfPump * 0.032) * surfIntensity;
 
-        pelvis.rotation.y = (-0.40 * surfIntensity) + carveYaw * 0.5;
-        pelvis.rotation.z = carveRoll * 0.7;
-        pelvis.position.y = -0.24 - 0.04 * surfIntensity - Math.abs(leanX) * 0.05;
+        // True Sideways Surfer Stance: hips & chest turned ~72° sideways across deck!
+        pelvis.rotation.y = (-1.26 * surfIntensity) + carveYaw * 0.45;
+        pelvis.rotation.z = carveRoll * 0.85;
+        pelvis.position.y = -0.24 - 0.095 * surfIntensity + surfPump * 0.025 - Math.abs(leanX) * 0.06;
 
-        leftLeg.hip.rotation.set(-0.28 * surfIntensity, 0, -0.04 - 0.14 * surfIntensity);
-        leftLeg.knee.rotation.x = 0.52 * surfIntensity;
-        rightLeg.hip.rotation.set(0.24 * surfIntensity, 0, 0.04 + 0.14 * surfIntensity);
-        rightLeg.knee.rotation.x = 0.36 * surfIntensity;
+        // Wide staggered surfer feet (front foot forward on nose, back foot driving tail!)
+        leftLeg.hip.rotation.set(-0.22 * surfIntensity, 0.14 * surfIntensity, -0.04 - 0.34 * surfIntensity);
+        leftLeg.knee.rotation.x = (0.48 + surfPump * 0.08) * surfIntensity;
+        rightLeg.hip.rotation.set(0.24 * surfIntensity, -0.18 * surfIntensity, 0.04 + 0.34 * surfIntensity);
+        rightLeg.knee.rotation.x = (0.64 - surfPump * 0.08) * surfIntensity;
 
-        torso.rotation.x = -0.10 * surfIntensity - speedRatio * 0.10;
-        torso.rotation.z = carveRoll * 0.55;
-        headGroup.rotation.y = 0.38 * surfIntensity + leanX * 0.2;
-        headGroup.rotation.x = Math.sin(time * 5) * 0.03;
+        // Athletic surfer torso lean & rail counter-rotation, head locked forward looking down the line!
+        torso.rotation.x = -0.14 * surfIntensity;
+        torso.rotation.z = (0.14 + carveRoll * 0.65) * surfIntensity;
+        torso.rotation.y = 0.16 * surfIntensity;
+        headGroup.rotation.y = 1.12 * surfIntensity + leanX * 0.18;
+        headGroup.rotation.x = 0.08 * surfIntensity + Math.sin(time * 5) * 0.025;
+        headGroup.rotation.z = -0.10 * surfIntensity;
 
-        // Arms hug close alongside Pegman's torso (exact reference shape!) when idle, flare for balance at speed
-        const armWave = Math.sin(time * (4.2 + speedRatio * 4)) * (0.04 + 0.10 * surfIntensity);
-        leftArm.shoulder.rotation.set(0.12 * surfIntensity, 0, -0.07 - 0.78 * surfIntensity + armWave - leanX * 0.32);
-        leftArm.forearm.rotation.set(-0.28 * surfIntensity, 0, -0.12 * surfIntensity);
-        rightArm.shoulder.rotation.set(-0.15 * surfIntensity, 0, 0.07 + 0.74 * surfIntensity - armWave - leanX * 0.32);
-        rightArm.forearm.rotation.set(-0.35 * surfIntensity, 0, 0.14 * surfIntensity);
+        // Expressive flowing surfer balance arms (front arm pointing down the line, back arm counter-balancing!)
+        const armWave = Math.sin(time * (4.4 + speedRatio * 3.6)) * (0.04 + 0.14 * surfIntensity);
+        leftArm.shoulder.rotation.set(
+          0.28 * surfIntensity,
+          0.22 * surfIntensity,
+          -0.07 - 1.14 * surfIntensity + armWave - leanX * 0.36
+        );
+        leftArm.forearm.rotation.set(0.32 * surfIntensity, 0, -0.18 * surfIntensity);
+        rightArm.shoulder.rotation.set(
+          -0.34 * surfIntensity,
+          -0.25 * surfIntensity,
+          0.07 + 1.02 * surfIntensity - armWave - leanX * 0.36
+        );
+        rightArm.forearm.rotation.set(0.42 * surfIntensity, 0, 0.22 * surfIntensity);
         break;
       }
 

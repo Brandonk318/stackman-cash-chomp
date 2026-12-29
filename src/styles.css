@@ -5390,3 +5390,58 @@ button {
     display: none;
   }
 }
+
+/* ── Transparent Corner Same-Lane Attack Dock (Only shown while holding an item!) ── */
+.hud-attack-dock {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 45;
+  pointer-events: auto;
+}
+
+.hud-attack-dock.hidden {
+  display: none !important;
+}
+
+.hud-attack-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 54px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(0, 245, 255, 0.55);
+  background: rgba(8, 14, 34, 0.42);
+  backdrop-filter: blur(4px);
+  color: #ffffff;
+  font-family: var(--font-display, system-ui, sans-serif);
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 0 14px rgba(0, 245, 255, 0.25);
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+
+.hud-attack-btn small {
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+  margin-top: 3px;
+  opacity: 0.9;
+}
+
+.hud-attack-btn.back {
+  border-color: rgba(255, 136, 0, 0.6);
+  box-shadow: 0 0 14px rgba(255, 136, 0, 0.25);
+}
+
+.hud-attack-btn:active {
+  transform: scale(0.92);
+  background: rgba(0, 245, 255, 0.28);
+}

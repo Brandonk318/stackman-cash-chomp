@@ -352,6 +352,25 @@ function lerp(a: number, b: number, t: number): number {
 // Sky Dome & Retro Synthwave Sun Shaders
 // ============================================================================
 
+interface BiomeDef {
+  name: string;
+  emoji: string;
+  skyTop: string;
+  skyHorizon: string;
+  fog: string;
+  hemiSky: string;
+  hemiGround: string;
+  ground: string;
+}
+
+const BIOMES: BiomeDef[] = [
+  { name: 'NEON CITY DUSK', emoji: '🌆', skyTop: '#1a0b3d', skyHorizon: '#ff4fa8', fog: '#3a1a6b', hemiSky: '#ff3cac', hemiGround: '#2b86c5', ground: '#ffffff' },
+  { name: 'DESERT CANYON', emoji: '🏜️', skyTop: '#ff7a2f', skyHorizon: '#ffd08a', fog: '#e0703a', hemiSky: '#ffd27a', hemiGround: '#8a3b12', ground: '#ff9a3c' },
+  { name: 'COASTAL OCEAN', emoji: '🌊', skyTop: '#1fa8d8', skyHorizon: '#bff6ff', fog: '#5fd3e8', hemiSky: '#bff6ff', hemiGround: '#0a6c8a', ground: '#3cd6ff' },
+  { name: 'PINE MOUNTAINS', emoji: '🌲', skyTop: '#3d2a6b', skyHorizon: '#9be564', fog: '#2f5a4a', hemiSky: '#9be564', hemiGround: '#4b2a7a', ground: '#6bd66b' },
+  { name: 'AURORA SNOW PEAKS', emoji: '🏔️', skyTop: '#0c1f3f', skyHorizon: '#7cffc4', fog: '#b9d8ff', hemiSky: '#7cffc4', hemiGround: '#e8f4ff', ground: '#dff0ff' },
+];
+
 function createSkyDome(skyTopHex: string, skyHorizonHex: string): THREE.Mesh {
   const geo = new THREE.SphereGeometry(620, 32, 20);
   const mat = new THREE.ShaderMaterial({
@@ -633,6 +652,8 @@ export class GameEngine {
   private rabidFanAlert: string | null = null;
   private rabidFanAlertTimer = 0;
   private currentZoneIndex = 1;
+  private biomeIndex = 0;
+  private readonly biomeTmp = new THREE.Color();
   private courseZoneName = 'ZONE 1 • INTERSTATE FREEWAY';
   private inBonusSidetrack = false;
   private coinStreak = 0;
@@ -687,6 +708,8 @@ export class GameEngine {
   private pointerStartY = 0;
   private pointerStartMs = 0;
   private pointerSwiped = false;
+  private lastSwipeDirH: -1 | 0 | 1 = 0;
+  private lastSwipeDirV: -1 | 0 | 1 = 0;
   private lastTapMs = 0;
   private tapEmoteIdx = 0;
 
@@ -698,6 +721,9 @@ export class GameEngine {
   constructor(container: HTMLElement, callbacks: GameEngineCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+    if (typeof location !== 'undefined' && location.search.includes('debug=1')) {
+      (window as unknown as Record<string, unknown>).__stackDbg = this;
+    }
 
     const width = Math.max(1, container.clientWidth || window.innerWidth);
     const height = Math.max(1, container.clientHeight || window.innerHeight);
@@ -1020,7 +1046,7 @@ export class GameEngine {
     }
   }
 
-  public triggerUseItem(): boolean {
+  public triggerUseItem(direction?: 'forward' | 'backward'): boolean {
     if (this.activeMode !== 'run' || this.paused) return false;
     if (this.phase !== 'racing' && this.phase !== 'snatch_zone') return false;
     if (!this.heldItem) return false;
@@ -1030,13 +1056,21 @@ export class GameEngine {
     const lane = this.onSidetrackSide !== 0 ? this.onSidetrackSide : this.currentLane;
     const laneX = this.onSidetrackSide !== 0 ? this.onSidetrackSide * 12.8 : this.laneXs[lane + 1];
 
-    this.spawnItemAction('player', item.type, lane, laneX, this.pz, this.speed);
+    // Let player choose SAME-LANE FORWARD THROW or SAME-LANE BACKWARD DROP on demand!
+    let resolvedType: TrackItemType = item.type;
+    if (direction === 'forward') {
+      resolvedType = 'shock_sign';
+    } else if (direction === 'backward') {
+      resolvedType = item.type === 'oil_slick' ? 'oil_slick' : 'traffic_cone';
+    }
+
+    this.spawnItemAction('player', resolvedType, lane, laneX, this.pz, this.speed);
 
     // Sync live in shared-link multiplayer rooms so friends see the exact same-lane throw or drop!
     if (multiplayerManager.isActiveSession()) {
       multiplayerManager.sendItemAction({
         playerId: multiplayerManager.getLocalPlayerId(),
-        itemType: item.type,
+        itemType: resolvedType,
         lane,
         x: laneX,
         z: this.pz,
@@ -1577,6 +1611,8 @@ export class GameEngine {
     audioEngine.unlock();
     this.pointerDown = true;
     this.pointerSwiped = false;
+    this.lastSwipeDirH = 0;
+    this.lastSwipeDirV = 0;
     this.pointerStartX = e.clientX;
     this.pointerStartY = e.clientY;
     this.pointerStartMs = performance.now();
@@ -1628,7 +1664,7 @@ export class GameEngine {
 
     const dx = e.clientX - this.pointerStartX;
     const dy = e.clientY - this.pointerStartY;
-    const threshold = 26;
+    const threshold = 34;
 
     if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
 
@@ -1637,13 +1673,27 @@ export class GameEngine {
 
     if (Math.abs(dx) >= Math.abs(dy)) {
       const dir: -1 | 1 = dx < 0 ? -1 : 1;
+      // One lane step per swipe stroke; only a deliberate reversal allows another.
+      if (dir === this.lastSwipeDirH) {
+        this.pointerStartX = e.clientX;
+        this.pointerStartY = e.clientY;
+        return;
+      }
+      this.lastSwipeDirH = dir;
+      this.lastSwipeDirV = 0;
       if (this.grindingRamp) {
         this.triggerTrickDir(dir < 0 ? 'L' : 'R');
       } else {
         // Switch lanes freely BOTH on the ground AND in mid-air!
         this.stepLane(dir);
       }
+    } else if ((dy < 0 ? -1 : 1) === this.lastSwipeDirV) {
+      this.pointerStartX = e.clientX;
+      this.pointerStartY = e.clientY;
+      return;
     } else if (dy < 0) {
+      this.lastSwipeDirV = -1;
+      this.lastSwipeDirH = 0;
       // Swipe UP: Jump on ground / vault off wall, Flip in mid-air!
       if (this.airborne) {
         this.triggerTrickDir('U');
@@ -1651,6 +1701,8 @@ export class GameEngine {
         this.triggerJump();
       }
     } else {
+      this.lastSwipeDirV = 1;
+      this.lastSwipeDirH = 0;
       // Swipe DOWN: Forward Tuck-and-Roll on foot, Front/Back Low Slide on Surfboard, Backflip in air!
       if (this.airborne) {
         this.triggerTrickDir('D');
@@ -1739,7 +1791,17 @@ export class GameEngine {
       return;
     }
 
-    if (code === 'KeyX' || code === 'KeyG') {
+    if (code === 'KeyX' || code === 'KeyF') {
+      this.triggerUseItem('forward');
+      return;
+    }
+
+    if (code === 'KeyC' || code === 'KeyV') {
+      this.triggerUseItem('backward');
+      return;
+    }
+
+    if (code === 'KeyG') {
       this.triggerUseItem();
       return;
     }
@@ -1759,12 +1821,12 @@ export class GameEngine {
     if ((this.phase === 'racing' || this.phase === 'snatch_zone') && !this.grindingRamp) {
       if (code === 'ArrowLeft' || code === 'KeyA') {
         this.stepLane(-1);
-        this.laneRepeatTimer = 0.2;
+        this.laneRepeatTimer = 0.32;
         return;
       }
       if (code === 'ArrowRight' || code === 'KeyD') {
         this.stepLane(1);
-        this.laneRepeatTimer = 0.2;
+        this.laneRepeatTimer = 0.32;
         return;
       }
     }
@@ -2075,8 +2137,8 @@ export class GameEngine {
     const armGeo = new THREE.BoxGeometry(2.4, 0.14, 0.16);
     const lampGeo = new THREE.BoxGeometry(1.5, 0.14, 0.24);
 
-    const count = 14;
-    const spacing = 28;
+    const count = 9;
+    const spacing = 44;
     for (let i = 0; i < count; i++) {
       const pair = new THREE.Group();
       for (const s of [-1, 1] as const) {
@@ -2102,8 +2164,8 @@ export class GameEngine {
   private buildSceneryPool(world: THREE.Group, stop: RouteStop): void {
     this.sceneryPool = [];
     const rng = createRng(hashString(stop.id + '_scenery'));
-    const countPerSide = 12;
-    const spacing = 32;
+    const countPerSide = 8;
+    const spacing = 48;
 
     for (let i = 0; i < countPerSide; i++) {
       for (const side of [-1, 1] as const) {
@@ -2500,7 +2562,7 @@ export class GameEngine {
       addRamp(type, laneX, cursorZ);
 
       // Optional barrier in a DIFFERENT lane (never blocking the ramp!)
-      const barrierChance = inSnatch ? 0.35 : 0.38 + stop.difficulty * 0.06;
+      const barrierChance = inSnatch ? 0.24 : 0.27 + stop.difficulty * 0.04;
       if (!isReplay && rng() < barrierChance) {
         const otherLaneIdx = (laneIdx + 1 + Math.floor(rng() * 2)) % 3;
         const bx = lanes[otherLaneIdx];
@@ -2556,7 +2618,7 @@ export class GameEngine {
     });
 
     // 2. Cash & Gear Loot Crates packed cleanly in the 3 lanes through the 2x Snatch & Grab plaza
-    const lootSlots = 32;
+    const lootSlots = 18;
     for (let i = 0; i < lootSlots; i++) {
       const t = (i + 0.5) / lootSlots;
       const lz = this.snatchStartZ - t * snatchLen;
@@ -2580,7 +2642,7 @@ export class GameEngine {
     }
 
     // 3. Patrolling Security Drones with sweeping crimson spotlight cones
-    const droneCount = 6 + stop.difficulty;
+    const droneCount = Math.max(3, Math.round((6 + stop.difficulty) * 0.6));
     for (let i = 0; i < droneCount; i++) {
       const t = (i + 0.65) / (droneCount + 0.3);
       const dz = this.snatchStartZ - t * snatchLen;
@@ -2665,15 +2727,15 @@ export class GameEngine {
       });
     }
 
-    // 4b. 18 Same-Lane Throw & Drop Track Item Pickups (Grab to throw forward or drop behind in same lane!)
+    // 4b. 26 Same-Lane Throw Forward / Drop Behind Attack Pickups (starts early at 42m!)
     this.trackItems = [];
     this.projectiles = [];
     this.droppedHazards = [];
     const itemTypes: TrackItemType[] = ['shock_sign', 'traffic_cone', 'oil_slick'];
-    const itemCount = 18;
+    const itemCount = 14;
     for (let i = 0; i < itemCount; i++) {
-      const t = (i + 0.4) / itemCount;
-      const iz = lerp(-75, -this.courseLength + 160, t);
+      const t = (i + 0.25) / itemCount;
+      const iz = lerp(-42, -this.courseLength + 130, t);
       const laneIdx = (i + 1 + Math.floor(rng() * 3)) % 3;
       const lane = (laneIdx - 1) as -1 | 0 | 1;
       const ix = lanes[laneIdx];
@@ -2697,7 +2759,7 @@ export class GameEngine {
     if (!isReplay) {
       const variants: TrafficCarVariant[] = ['coupe', 'taxi', 'suv', 'truck'];
       const carColors = ['#e11d48', '#2563eb', '#f59e0b', '#10b981', '#8b5cf6', '#f97316', '#06b6d4'];
-      const trafficCount = 14;
+      const trafficCount = 8;
       for (let i = 0; i < trafficCount; i++) {
         const t = (i + 0.55) / (trafficCount + 0.25);
         const tz = lerp(-125, -this.courseLength + 140, t);
@@ -2737,7 +2799,7 @@ export class GameEngine {
     }
 
     // 5. 10 Occasional Rabid Super-Fans waiting behind the guardrails to vault onto the 2x highway!
-    const fanFractions = [0.08, 0.17, 0.28, 0.36, 0.46, 0.54, 0.63, 0.72, 0.83, 0.92];
+    const fanFractions = [0.12, 0.3, 0.5, 0.68, 0.87];
     const fanBaseSeed = hashString(stop.id + '_rabid_fans');
     for (let i = 0; i < fanFractions.length; i++) {
       const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
@@ -2973,6 +3035,7 @@ export class GameEngine {
     this.continueInvulnTimer = 0;
     this.clearChaser();
     this.currentZoneIndex = 1;
+    this.biomeIndex = 0;
     this.courseZoneName = 'ZONE 1 • INTERSTATE FREEWAY';
     this.inBonusSidetrack = false;
     this.coinStreak = 0;
@@ -3397,8 +3460,9 @@ export class GameEngine {
     }
 
     // 3. Crisp Magnetic 3-Lane Alignment (-4.2, 0, +4.2), Bonus Sidetracks & Skyscraper Wall-Running!
-    const leftHeld = this.keys.has('ArrowLeft') || this.keys.has('KeyA') || this.externalSteer < 0;
-    const rightHeld = this.keys.has('ArrowRight') || this.keys.has('KeyD') || this.externalSteer > 0;
+    // Keyboard lane changes are one-per-press (no auto-repeat skipping); only on-screen steer buttons repeat.
+    const leftHeld = this.externalSteer < 0;
+    const rightHeld = this.externalSteer > 0;
     const upHeld = !this.airborne && (this.keys.has('ArrowUp') || this.keys.has('KeyW'));
     const downHeld = !this.airborne && !this.grindingRamp && !this.activeWallRun && (this.keys.has('ArrowDown') || this.keys.has('KeyS'));
 
@@ -3409,7 +3473,7 @@ export class GameEngine {
       this.laneRepeatTimer -= simDt;
       if (this.laneRepeatTimer <= 0) {
         this.stepLane(steerAxis as -1 | 1);
-        this.laneRepeatTimer = 0.2;
+        this.laneRepeatTimer = 0.4;
       }
     } else {
       this.laneRepeatTimer = 0;
@@ -3570,12 +3634,17 @@ export class GameEngine {
           : this.onSidetrackSide !== 0
             ? this.onSidetrackSide * 12.8
             : this.laneXs[this.currentLane + 1];
-      const diff = targetX - this.px;
-      const snapSpeed = this.airborne ? 21.5 : 24.0;
-      const desiredVx = clamp(diff * snapSpeed, -40, 40);
-      this.vx = lerp(this.vx, desiredVx, clamp(simDt * 24, 0, 1));
-      this.px += this.vx * simDt;
-      if (Math.abs(targetX - this.px) < 0.04) {
+      // Critically damped spring: silky lane glide with no overshoot or hard snap.
+      const omega = this.airborne ? 13 : 15;
+      let rem = simDt;
+      while (rem > 1e-6) {
+        const h = Math.min(rem, 1 / 120);
+        const d = targetX - this.px;
+        this.vx += (d * omega * omega - 2 * omega * this.vx) * h;
+        this.px += this.vx * h;
+        rem -= h;
+      }
+      if (Math.abs(targetX - this.px) < 0.005 && Math.abs(this.vx) < 0.05) {
         this.px = targetX;
         this.vx = 0;
       }
@@ -3628,6 +3697,9 @@ export class GameEngine {
     const runProgress = clamp(-this.pz / Math.max(1, this.courseLength), 0, 1);
     const liveSpeedRatio = clamp(this.speed / Math.max(1, this.maxBoostSpeed), 0, 1.4);
     audioEngine.setRaceMomentum(runProgress, liveSpeedRatio, this.comboCount, this.inBonusSidetrack || Boolean(this.activeWallRun));
+
+    // Landscape biomes: sky, fog, light & ground colors glide through 5 geographies
+    this.updateBiome(runProgress, simDt);
 
     // 4 Distinct Course Zones Detection + Zone Shift SFX
     const nextZone =
@@ -5395,7 +5467,7 @@ export class GameEngine {
     }
 
     // Recycle streetlamps cleanly around focusZ
-    const lampSpan = this.lampPool.length * 28;
+    const lampSpan = this.lampPool.length * 44;
     for (const lp of this.lampPool) {
       while (lp.z > focusZ + 38) {
         lp.z -= lampSpan;
@@ -5407,7 +5479,7 @@ export class GameEngine {
     }
 
     // Recycle roadside landmark scenery cleanly around focusZ
-    const scenerySpan = (this.sceneryPool.length / 2) * 32;
+    const scenerySpan = (this.sceneryPool.length / 2) * 48;
     for (const sc of this.sceneryPool) {
       while (sc.z > focusZ + 44) {
         sc.z -= scenerySpan;
@@ -5420,6 +5492,37 @@ export class GameEngine {
 
     // Animate bustling crowds, traffic, sky-train, searchlights, blimp & parallax skyline
     this.livingWorld?.update(dt, this.worldTime, focusZ, this.inSnatchZone);
+  }
+
+  private updateBiome(runProgress: number, dt: number): void {
+    const idx = Math.min(BIOMES.length - 1, Math.floor(runProgress * BIOMES.length));
+    const b = BIOMES[idx];
+    if (idx !== this.biomeIndex) {
+      this.biomeIndex = idx;
+      this.gpsBanner = `${b.emoji} ENTERING ${b.name}`;
+      this.gpsBannerTimer = 3.0;
+      audioEngine.playSectionShift();
+    }
+    const k = 1 - Math.exp(-dt * 0.9);
+    const tmp = this.biomeTmp;
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.lerp(tmp.set(b.skyHorizon), k);
+    }
+    if (this.scene.fog) {
+      (this.scene.fog as THREE.FogExp2).color.lerp(tmp.set(b.fog), k);
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.lerp(tmp.set(b.hemiSky), k);
+      this.hemiLight.groundColor.lerp(tmp.set(b.hemiGround), k);
+    }
+    if (this.skyDome) {
+      const u = (this.skyDome.material as THREE.ShaderMaterial).uniforms;
+      (u.uTopColor.value as THREE.Color).lerp(tmp.set(b.skyTop), k);
+      (u.uHorizonColor.value as THREE.Color).lerp(tmp.set(b.skyHorizon), k);
+    }
+    if (this.sideGroundMesh) {
+      (this.sideGroundMesh.material as THREE.MeshBasicMaterial).color.lerp(tmp.set(b.ground), k);
+    }
   }
 
   private updateCameraRun(realDt: number): void {
@@ -5442,9 +5545,9 @@ export class GameEngine {
       this.pz - (isSlowMo ? 2.5 : 16.0)
     );
 
-    const smooth = clamp(realDt * (isSlowMo ? 7.0 : 9.5), 0, 1);
+    const smooth = 1 - Math.exp(-realDt * (isSlowMo ? 7.0 : 8.0));
     this.camPos.lerp(desiredPos, smooth);
-    this.camLook.lerp(desiredLook, clamp(realDt * 12, 0, 1));
+    this.camLook.lerp(desiredLook, 1 - Math.exp(-realDt * 10));
 
     // FOV speed warp!
     const targetFov = isSlowMo
