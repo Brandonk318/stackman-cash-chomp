@@ -653,6 +653,7 @@ export class GameEngine {
   private rabidFanAlertTimer = 0;
   private currentZoneIndex = 1;
   private biomeIndex = 0;
+  private framePrevPz = 0;
   private readonly biomeTmp = new THREE.Color();
   private courseZoneName = 'ZONE 1 • INTERSTATE FREEWAY';
   private inBonusSidetrack = false;
@@ -3001,6 +3002,7 @@ export class GameEngine {
     this.px = 0;
     this.py = 0;
     this.pz = 0;
+    this.framePrevPz = 0;
     this.vx = 0;
     this.vy = 0;
     this.speed = 0;
@@ -3683,6 +3685,7 @@ export class GameEngine {
     const accelRate = this.speed < targetSpeed ? 2.8 : 1.9;
     this.speed = lerp(this.speed, targetSpeed, clamp(simDt * accelRate, 0, 1));
     const prevPz = this.pz;
+    this.framePrevPz = prevPz;
     this.pz -= this.speed * simDt;
 
     // Coin Streak Timer Decay
@@ -4060,7 +4063,7 @@ export class GameEngine {
           const sr = r.skyRings[idx];
           if (sr.collected) continue;
           sr.mesh.rotation.z = this.worldTime * (2.6 + idx * 0.6);
-          const dist = Math.hypot(this.px - sr.worldX, this.py + 0.9 - sr.worldY, this.pz - sr.worldZ);
+          const dist = Math.hypot(this.px - sr.worldX, this.py + 0.9 - sr.worldY, this.sweptDz(sr.worldZ));
           if (dist < 4.5) {
             sr.collected = true;
             sr.mesh.visible = false;
@@ -4289,6 +4292,28 @@ export class GameEngine {
     this.emitHudSnapshot();
   }
 
+  // Z-distance from a pickup to the segment the player swept this frame (0 = passed through it).
+  private sweptDz(z: number): number {
+    const zMin = Math.min(this.pz, this.framePrevPz);
+    const zMax = Math.max(this.pz, this.framePrevPz);
+    return z > zMax ? z - zMax : z < zMin ? z - zMin : 0;
+  }
+
+  private collectCoin(c: CoinItem): void {
+    c.collected = true;
+    c.mesh.visible = false;
+    this.coinStreak = Math.min(24, this.coinStreak + 1);
+    this.coinStreakTimer = 1.25;
+    this.score += 100 + Math.min(12, this.coinStreak) * 15;
+    this.cash += 8;
+    this.coinCash += 8;
+    this.boostMeter = clamp(this.boostMeter + 3, 0, 100);
+    audioEngine.playCoin(this.coinStreak);
+    if (!this.isMobileDevice) {
+      this.spawnBurst(c.x, c.y, c.z, 5, ['#ffd700', '#fff7a8', '#00f5ff'], 6);
+    }
+  }
+
   private updateCollectiblesAndHazards(simDt: number, stop: RouteStop): void {
     const magnetSq = this.magnetRadius * this.magnetRadius;
 
@@ -4325,17 +4350,34 @@ export class GameEngine {
         const idx = rustPhysics.coinCollectedOut[k];
         const c = this.coins[idx];
         if (!c || c.collected) continue;
-        c.collected = true;
-        c.mesh.visible = false;
-        this.coinStreak = Math.min(24, this.coinStreak + 1);
-        this.coinStreakTimer = 1.25;
-        this.score += 100 + Math.min(12, this.coinStreak) * 15;
-        this.cash += 8;
-        this.coinCash += 8;
-        this.boostMeter = clamp(this.boostMeter + 3, 0, 100);
-        audioEngine.playCoin(this.coinStreak);
-        if (!this.isMobileDevice) {
-          this.spawnBurst(c.x, c.y, c.z, 5, ['#ffd700', '#fff7a8', '#00f5ff'], 6);
+        this.collectCoin(c);
+      }
+      // Swept pass over ALL coins: no tunneling at high speed, and covers coins beyond the Rust buffer.
+      for (let i = 0; i < this.coins.length; i++) {
+        const c = this.coins[i];
+        if (c.collected) continue;
+        const rdz = c.z - this.pz;
+        if (i >= coinCount) {
+          const vis = rdz < 16 && rdz > -cullFarZ;
+          c.mesh.visible = vis;
+          if (!vis) continue;
+          c.mesh.rotation.y = this.worldTime * 3.2 + c.phase;
+          c.mesh.position.y = c.y + Math.sin(this.worldTime * 4.5 + c.phase) * 0.15;
+          const mdx = this.px - c.x;
+          const mdy = this.py + 0.9 - c.y;
+          if (mdx * mdx + mdy * mdy + rdz * rdz < magnetSq) {
+            const pull = clamp(simDt * 14, 0, 1);
+            c.x = lerp(c.x, this.px, pull);
+            c.y = lerp(c.y, this.py + 0.9, pull);
+            c.z = lerp(c.z, this.pz, pull);
+            c.mesh.position.set(c.x, c.y, c.z);
+          }
+        }
+        const sdz = this.sweptDz(c.z);
+        if (Math.abs(sdz) < 1.7) {
+          const dx = this.px - c.x;
+          const dy = this.py + 0.9 - c.y;
+          if (dx * dx + dy * dy + sdz * sdz < 2.6) this.collectCoin(c);
         }
       }
     } else {
@@ -4361,19 +4403,9 @@ export class GameEngine {
           c.mesh.position.set(c.x, c.y, c.z);
         }
 
-        if (distSq < 2.25) {
-          c.collected = true;
-          c.mesh.visible = false;
-          this.coinStreak = Math.min(24, this.coinStreak + 1);
-          this.coinStreakTimer = 1.25;
-          this.score += 100 + Math.min(12, this.coinStreak) * 15;
-          this.cash += 8;
-          this.coinCash += 8;
-          this.boostMeter = clamp(this.boostMeter + 3, 0, 100);
-          audioEngine.playCoin(this.coinStreak);
-          if (!this.isMobileDevice) {
-            this.spawnBurst(c.x, c.y, c.z, 5, ['#ffd700', '#fff7a8', '#00f5ff'], 6);
-          }
+        const sdz = this.sweptDz(c.z);
+        if (Math.abs(sdz) < 1.7 && dx * dx + dy * dy + sdz * sdz < 2.6) {
+          this.collectCoin(c);
         }
       }
     }
@@ -4402,7 +4434,7 @@ export class GameEngine {
         ud.ringB.rotation.x = this.worldTime * 1.1;
       }
 
-      const dist = Math.hypot(this.px - sp.x, this.py + 0.9 - sp.y, this.pz - sp.z);
+      const dist = Math.hypot(this.px - sp.x, this.py + 0.9 - sp.y, this.sweptDz(sp.z));
       if (dist < 3.0) {
         sp.collected = true;
         sp.mesh.visible = false;
@@ -4454,7 +4486,7 @@ export class GameEngine {
         ud.innerRing.rotation.y = -this.worldTime * 1.7 + bp.phase;
       }
 
-      const dist = Math.hypot(this.px - bp.x, this.py + 0.85 - bp.y, this.pz - bp.z);
+      const dist = Math.hypot(this.px - bp.x, this.py + 0.85 - bp.y, this.sweptDz(bp.z));
       if (dist < 2.8) {
         bp.collected = true;
         bp.mesh.visible = false;
@@ -4514,7 +4546,7 @@ export class GameEngine {
         ud.ring.rotation.x = Math.PI * 0.35;
       }
 
-      if (Math.hypot(this.px - ti.x, this.pz - ti.z) < 2.55 && this.py < 2.8) {
+      if (Math.hypot(this.px - ti.x, this.sweptDz(ti.z)) < 2.55 && this.py < 2.8) {
         ti.collected = true;
         ti.mesh.visible = false;
         this.heldItem = getTrackItemMeta(ti.type);
@@ -4661,6 +4693,7 @@ export class GameEngine {
       const dx = this.px - l.x;
       const dy = this.py + 0.9 - l.y;
       const distSq = dx * dx + dy * dy + dz * dz;
+      const lsdz = this.sweptDz(l.z);
 
       if (distSq < lootMagnetSq) {
         const pull = clamp(simDt * 10, 0, 1);
@@ -4670,7 +4703,7 @@ export class GameEngine {
         l.mesh.position.z = l.z;
       }
 
-      if (distSq < 3.6) {
+      if (dx * dx + dy * dy + lsdz * lsdz < 3.6) {
         l.collected = true;
         l.mesh.visible = false;
 
