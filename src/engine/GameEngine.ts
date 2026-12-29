@@ -24,8 +24,10 @@ import type {
 import { audioEngine } from './AudioEngine';
 import {
   createFinalSprintFlamePillarMesh,
+  createHighwayHillMesh,
   createHugeBoostRampMesh,
   createLightTunnelSectionMesh,
+  createScenicTunnelMesh,
   createSidetrackMesh,
   createSpecialPrizeMesh,
   createWallRunBuildingMesh,
@@ -49,6 +51,7 @@ import {
   createRabidFanRig,
   createRampMesh,
   createRivalPegmanRig,
+  createSubwayBusMesh,
   createThrownProjectileMesh,
   createTrackItemPickupMesh,
   createTrafficCarMesh,
@@ -226,6 +229,27 @@ interface DroppedHazard {
   z: number;
   life: number;
   triggered: boolean;
+  mesh: THREE.Group;
+}
+
+interface HighwayHillItem {
+  z: number;
+  length: number;
+  peakHeight: number;
+  mesh: THREE.Group;
+}
+
+interface SubwayBusItem {
+  id: number;
+  lane: -1 | 0 | 1;
+  x: number;
+  z: number;
+  width: number;
+  length: number;
+  roofY: number;
+  rampLength: number;
+  hitCooldown: number;
+  blasted: boolean;
   mesh: THREE.Group;
 }
 
@@ -553,6 +577,9 @@ export class GameEngine {
   private barriers: BarrierItem[] = [];
   private drones: DroneItem[] = [];
   private trafficVehicles: TrafficVehicle[] = [];
+  private highwayHills: HighwayHillItem[] = [];
+  private subwayBuses: SubwayBusItem[] = [];
+  private lastBusRoofId = -1;
   private sceneryPool: SceneryCluster[] = [];
   private lampPool: StreetLampPair[] = [];
   private checkpointZs: number[] = [];
@@ -2177,7 +2204,7 @@ export class GameEngine {
           side
         );
         const z = -i * spacing + (side === 1 ? -14 : 0) + 16;
-        const xOffset = 15.8 + rng() * 5.2;
+        const xOffset = 27.5 + rng() * 6.5;
         const scale = 0.86 + rng() * 0.42;
         mesh.scale.setScalar(scale);
         mesh.position.set(side * xOffset, 0, z);
@@ -2222,6 +2249,20 @@ export class GameEngine {
     world.add(lightTunnel);
     const tRings = lightTunnel.userData.rings as THREE.Mesh[] | undefined;
     if (tRings) this.tunnelRings.push(...tRings);
+
+    // Scenic Open-Sky Tunnels (9%..14% Overpass Tunnel + 61%..67% Canyon Arch Tunnel)
+    const scenicTunnelSpecs = [
+      { startFrac: 0.09, endFrac: 0.14, wall: '#1e293b', accent: stop.theme.neonPrimary },
+      { startFrac: 0.61, endFrac: 0.67, wall: '#2e1f3d', accent: stop.theme.neonSecondary },
+    ];
+    for (const stSpec of scenicTunnelSpecs) {
+      const sStart = -this.courseLength * stSpec.startFrac;
+      const sEnd = -this.courseLength * stSpec.endFrac;
+      const sLen = Math.max(70, Math.abs(sEnd - sStart));
+      const sTunnel = createScenicTunnelMesh(sLen, stSpec.wall, stSpec.accent);
+      sTunnel.position.set(0, 0, (sStart + sEnd) * 0.5);
+      world.add(sTunnel);
+    }
 
     // Checkpoint 1 (25%)
     const cp1 = createGantryMesh(
@@ -2529,12 +2570,101 @@ export class GameEngine {
       });
     }
 
+    // 4 Scenic Rolling 3-Lane Highway Hills (smooth cosine crests, clear of tunnels & buses!)
+    const hillSpecs = [
+      { frac: 0.18, len: 78, peak: 3.6 },
+      { frac: 0.45, len: 82, peak: 4.1 },
+      { frac: 0.75, len: 76, peak: 3.8 },
+      { frac: 0.87, len: 72, peak: 3.4 },
+    ];
+    for (let hi = 0; hi < hillSpecs.length; hi++) {
+      const hs = hillSpecs[hi];
+      const hz = -this.courseLength * hs.frac;
+      const hMesh = createHighwayHillMesh(hs.len, hs.peak, stop.theme.neonPrimary, stop.theme.neonSecondary);
+      hMesh.position.set(0, 0, hz);
+      world.add(hMesh);
+      this.highwayHills.push({ z: hz, length: hs.len, peakHeight: hs.peak, mesh: hMesh });
+
+      // Golden coin arc curving smoothly over the hill crest!
+      const coinLaneX = lanes[hi % 3];
+      for (let k = 0; k < 7; k++) {
+        const u = (k + 1) / 8;
+        const cz = hz + hs.len * 0.5 - u * hs.len;
+        const cy = hs.peak * 0.5 * (1 - Math.cos(2 * Math.PI * u)) + 0.9;
+        addCoin(coinLaneX, cy, cz);
+      }
+    }
+
+    // 3 Subway-Surfers style Metro Bus Clusters (7 buses total — hop on & between roofs!)
+    if (!isReplay) {
+      const busClusters: Array<{ frac: number; buses: Array<{ lane: -1 | 0 | 1; dz: number; ramp: boolean; color: string }> }> = [
+        {
+          frac: 0.06,
+          buses: [
+            { lane: 0, dz: 0, ramp: true, color: '#2563eb' },
+            { lane: 1, dz: -16, ramp: false, color: '#0ea5e9' },
+          ],
+        },
+        {
+          frac: 0.52,
+          buses: [
+            { lane: -1, dz: 0, ramp: true, color: '#e11d48' },
+            { lane: 0, dz: -15, ramp: false, color: '#f59e0b' },
+            { lane: 1, dz: -30, ramp: false, color: '#10b981' },
+          ],
+        },
+        {
+          frac: 0.81,
+          buses: [
+            { lane: 1, dz: 0, ramp: true, color: '#7c3aed' },
+            { lane: 0, dz: -16, ramp: false, color: '#06b6d4' },
+          ],
+        },
+      ];
+      let nextBusId = 1;
+      for (const cl of busClusters) {
+        const baseZ = -this.courseLength * cl.frac;
+        for (const bs of cl.buses) {
+          const bx = lanes[bs.lane + 1];
+          const bz = baseZ + bs.dz;
+          const built = createSubwayBusMesh(bs.color, stop.theme.neonPrimary, bs.ramp, 18.0);
+          built.group.position.set(bx, 0, bz);
+          world.add(built.group);
+          this.subwayBuses.push({
+            id: nextBusId++,
+            lane: bs.lane,
+            x: bx,
+            z: bz,
+            width: built.width,
+            length: built.length,
+            roofY: built.roofY,
+            rampLength: built.rampLength,
+            hitCooldown: 0,
+            blasted: false,
+            mesh: built.group,
+          });
+          // Row of rooftop coins rewarding bus hopping!
+          for (let c = -2; c <= 2; c++) {
+            addCoin(bx, built.roofY + 0.9, bz + c * 3.1);
+          }
+        }
+      }
+    }
+
     // Procedural track segments every 44..56 units
     let cursorZ = -118;
     let featureIndex = 0;
     const endCursor = -(this.courseLength - 95);
 
     while (cursorZ > endCursor) {
+      // Keep procedural ramps/barriers cleanly clear of hills & bus clusters!
+      const nearHillOrBus =
+        this.highwayHills.some((h) => Math.abs(cursorZ - h.z) < h.length * 0.55 + 14) ||
+        this.subwayBuses.some((b) => Math.abs(cursorZ - b.z) < b.length * 0.5 + b.rampLength + 18);
+      if (nearHillOrBus) {
+        cursorZ -= 40;
+        continue;
+      }
       const inSnatch = cursorZ <= this.snatchStartZ && cursorZ >= this.snatchEndZ;
       const laneIdx = Math.floor(rng() * 3);
       const laneX = lanes[laneIdx];
@@ -2768,10 +2898,10 @@ export class GameEngine {
         // Shift lane if close to a ramp in that lane so traffic never blocks a ramp takeoff!
         for (let tries = 0; tries < 3; tries++) {
           const candX = lanes[laneIdx];
-          const hitsRamp = this.ramps.some(
-            (rm) => Math.abs(rm.x - candX) < 2.2 && Math.abs(rm.z - tz) < 26
-          );
-          if (!hitsRamp) break;
+          const hitsRampOrBus =
+            this.ramps.some((rm) => Math.abs(rm.x - candX) < 2.2 && Math.abs(rm.z - tz) < 26) ||
+            this.subwayBuses.some((b) => Math.abs(b.x - candX) < 2.4 && Math.abs(b.z - tz) < 28);
+          if (!hitsRampOrBus) break;
           laneIdx = (laneIdx + 1) % 3;
         }
         const lane = (laneIdx - 1) as -1 | 0 | 1;
@@ -2968,6 +3098,9 @@ export class GameEngine {
     this.barriers = [];
     this.drones = [];
     this.trafficVehicles = [];
+    this.highwayHills = [];
+    this.subwayBuses = [];
+    this.lastBusRoofId = -1;
     this.rivals = [];
     this.sceneryPool = [];
     this.lampPool = [];
@@ -3274,7 +3407,7 @@ export class GameEngine {
       // Rivals coast past finish too
       for (const r of this.rivals) {
         r.z -= r.speed * 0.35 * simDt;
-        r.rig.group.position.set(r.x, r.y, r.z);
+        r.rig.group.position.set(r.x, Math.max(r.y, this.getHillHeightAt(r.z)), r.z);
         r.rig.update(simDt, this.worldTime, r.hasBag);
       }
 
@@ -3794,6 +3927,13 @@ export class GameEngine {
     // Vertical Gravity, Jet Board Flight, Glide Board Long-Distance Gliding & Ramp Interaction!
     const rampSurfaceY = this.activeWallRun ? this.py : this.evaluateRampInteraction(prevPz, simDt);
 
+    // Stepping or running off the edge of a bus roof smoothly transitions to airtime (with a mini-hop if switching between buses!)
+    if (!this.airborne && !this.grindingRamp && !this.activeWallRun && this.py > rampSurfaceY + 0.35) {
+      this.airborne = true;
+      this.airTime = 0;
+      this.vy = this.lastBusRoofId > 0 ? 6.4 : 0;
+    }
+
     if (!this.activeWallRun) {
       const isJet = this.boardActive && this.specialBoardType === 'jet';
       const isGlide = this.boardActive && this.specialBoardType === 'glide';
@@ -4186,9 +4326,84 @@ export class GameEngine {
       }
     }
 
-    // Small safety clamp when cruising smoothly down ramp entry
-    void simDt;
+    // Smooth rolling highway hills elevation
+    const hillY = this.getHillHeightAt(this.pz);
+    if (hillY > surfaceY) surfaceY = hillY;
+
+    // Subway-Surfers Metro Buses: climb front ramp, run along roof, hop between buses, or crash if below roof!
+    let onBusId = -1;
+    for (const bus of this.subwayBuses) {
+      if (bus.blasted) continue;
+      if (bus.hitCooldown > 0) bus.hitCooldown -= simDt;
+
+      const dzRel = bus.z - this.pz;
+      const cullFarZ = this.isMobileDevice ? 155 : 220;
+      bus.mesh.visible = dzRel < 32 && dzRel > -cullFarZ;
+      if (!bus.mesh.visible) continue;
+
+      const dx = Math.abs(this.px - bus.x);
+      if (dx > bus.width * 0.56) continue;
+
+      const frontZ = bus.z + bus.length * 0.5;
+      const backZ = bus.z - bus.length * 0.5;
+      const rampStartZ = frontZ + bus.rampLength;
+
+      // 1) Optional sloped front climb-up ramp
+      if (bus.rampLength > 0 && this.pz <= rampStartZ + 0.5 && this.pz >= frontZ - 0.5) {
+        const u = clamp((rampStartZ - this.pz) / bus.rampLength, 0, 1);
+        const h = u * bus.roofY;
+        if (h > surfaceY) surfaceY = h;
+        onBusId = bus.id;
+        continue;
+      }
+
+      // 2) Over or colliding with the bus body
+      if (this.pz <= frontZ + 0.65 && this.pz >= backZ - 0.65) {
+        if (this.py >= bus.roofY - 1.05) {
+          // Safely on or landing on top of the bus roof!
+          if (bus.roofY > surfaceY) surfaceY = bus.roofY;
+          onBusId = bus.id;
+          if (this.lastBusRoofId !== bus.id) {
+            const hoppedBetween = this.lastBusRoofId > 0;
+            this.lastBusRoofId = bus.id;
+            this.score += hoppedBetween ? 220 : 120;
+            this.boostMeter = clamp(this.boostMeter + (hoppedBetween ? 12 : 6), 0, 100);
+            audioEngine.playJump(this.boardActive, true);
+            this.spawnBurst(this.px, bus.roofY + 0.2, this.pz, 12, ['#00f5ff', '#ffd426', '#ffffff'], 8);
+            this.pushCallout(hoppedBetween ? '🚌 BUS-TO-BUS HOP! +220' : '🚌 ROOFTOP RUN! +120', '🚌', '#00f5ff');
+          }
+        } else if (bus.hitCooldown <= 0 && this.continueInvulnTimer <= 0) {
+          bus.hitCooldown = 1.4;
+          if (this.boardActive) {
+            bus.blasted = true;
+            bus.mesh.visible = false;
+            this.explodeBoardSave('💥 BOARD EXPLODED! SMASHED METRO BUS!');
+          } else if (dx < bus.width * 0.42) {
+            this.triggerContinuePrompt('🚌 SMASHED INTO METRO BUS!');
+          } else {
+            this.handleStumbleOrCatch('🚌 BUS SIDE-SCRAPE!', '#ff6a00');
+            this.spawnBurst(this.px, 1.0, this.pz, 16, ['#ff6a00', '#ffbe0b', '#ffffff'], 10);
+          }
+        }
+      }
+    }
+    if (onBusId === -1 && !this.airborne && this.py < 0.4) {
+      this.lastBusRoofId = -1;
+    }
+
     return surfaceY;
+  }
+
+  private getHillHeightAt(z: number): number {
+    for (let i = 0; i < this.highwayHills.length; i++) {
+      const h = this.highwayHills[i];
+      const halfL = h.length * 0.5;
+      if (z <= h.z + halfL && z >= h.z - halfL) {
+        const u = (h.z + halfL - z) / h.length;
+        return h.peakHeight * 0.5 * (1 - Math.cos(2 * Math.PI * u));
+      }
+    }
+    return 0;
   }
 
   private executeTrick(trick: TrickDefinition, isAir: boolean): void {
@@ -4876,7 +5091,7 @@ export class GameEngine {
         const dz = tv.z - this.pz;
         const vis = dz < 22 && dz > -(cullFarZ + 45);
         tv.mesh.visible = vis;
-        if (vis) tv.mesh.position.set(tv.x, 0, tv.z);
+        if (vis) tv.mesh.position.set(tv.x, this.getHillHeightAt(tv.z), tv.z);
       }
 
       const hitIdx = rustPhysics.trafficHitOut[0];
@@ -4923,7 +5138,7 @@ export class GameEngine {
         else if (tv.z < -this.courseLength + 45) tv.z = -95;
         const dzRel = tv.z - this.pz;
         tv.mesh.visible = dzRel < 22 && dzRel > -(cullFarZ + 45);
-        if (tv.mesh.visible) tv.mesh.position.set(tv.x, 0, tv.z);
+        if (tv.mesh.visible) tv.mesh.position.set(tv.x, this.getHillHeightAt(tv.z), tv.z);
 
         const dz = Math.abs(this.pz - tv.z);
         const dx = Math.abs(this.px - tv.x);
@@ -5295,7 +5510,7 @@ export class GameEngine {
         }
       }
 
-      r.rig.group.position.set(r.x, r.y, r.z);
+      r.rig.group.position.set(r.x, Math.max(r.y, this.getHillHeightAt(r.z)), r.z);
       r.rig.update(simDt, this.worldTime, r.hasBag);
 
       if (r.z < this.pz) {

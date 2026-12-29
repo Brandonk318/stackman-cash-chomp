@@ -2476,3 +2476,182 @@ export function createWallRunBuildingMesh(
 
   return group;
 }
+
+/**
+ * Smooth rolling 3-lane highway hill crest (cosine bell curve: h(u) = peak * 0.5 * (1 - cos(2*PI*u))).
+ * Local Z spans [-length/2, +length/2]; matches GameEngine.getHillHeightAt() exactly.
+ */
+export function createHighwayHillMesh(
+  length: number,
+  peakHeight: number,
+  neonPrimary: string,
+  neonSecondary: string
+): THREE.Group {
+  const group = new THREE.Group();
+  const roadW = 14.2;
+  const segs = 22;
+  const halfL = length * 0.5;
+
+  const hillY = (u: number): number => peakHeight * 0.5 * (1 - Math.cos(2 * Math.PI * u));
+
+  // Build contoured asphalt deck geometry
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const z = halfL - u * length;
+    const y = hillY(u) + 0.04;
+    positions.push(-roadW * 0.5, y, z, roadW * 0.5, y, z);
+    if (i < segs) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const deckGeo = new THREE.BufferGeometry();
+  deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  deckGeo.setIndex(indices);
+  deckGeo.computeVertexNormals();
+
+  const deckMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    metalness: 0.25,
+    roughness: 0.72,
+    side: THREE.DoubleSide,
+  });
+  group.add(new THREE.Mesh(deckGeo, deckMat));
+
+  // Sloped earth/rock embankment skirt on left & right sides so the hill feels solid
+  const skirtMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    metalness: 0.2,
+    roughness: 0.85,
+    side: THREE.DoubleSide,
+  });
+  for (const side of [-1, 1] as const) {
+    const sPos: number[] = [];
+    const sIdx: number[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const z = halfL - u * length;
+      const y = hillY(u) + 0.02;
+      sPos.push(side * (roadW * 0.5), y, z, side * (roadW * 0.5 + 3.2), 0, z);
+      if (i < segs) {
+        const a = i * 2;
+        sIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    const sGeo = new THREE.BufferGeometry();
+    sGeo.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
+    sGeo.setIndex(sIdx);
+    sGeo.computeVertexNormals();
+    group.add(new THREE.Mesh(sGeo, skirtMat));
+  }
+
+  // Neon lane dividers & glowing side curb rails following the hill contour
+  const railMatA = new THREE.MeshBasicMaterial({ color: new THREE.Color(neonPrimary || '#00f5ff') });
+  const railMatB = new THREE.MeshBasicMaterial({ color: new THREE.Color(neonSecondary || '#ff1f8f') });
+  const stepL = length / segs;
+
+  for (let i = 0; i < segs; i++) {
+    const u0 = i / segs;
+    const u1 = (i + 1) / segs;
+    const y0 = hillY(u0);
+    const y1 = hillY(u1);
+    const zMid = halfL - ((u0 + u1) * 0.5) * length;
+    const yMid = (y0 + y1) * 0.5;
+    const segLen = Math.hypot(stepL, y1 - y0);
+    const pitch = Math.atan2(y1 - y0, stepL);
+
+    // Side glowing guardrails
+    for (const s of [-1, 1]) {
+      const rail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.42, segLen + 0.05),
+        s < 0 ? railMatA : railMatB
+      );
+      rail.position.set(s * (roadW * 0.5 - 0.15), yMid + 0.25, zMid);
+      rail.rotation.x = pitch;
+      group.add(rail);
+    }
+
+    // Dashed glowing lane markings at x = ±2.1
+    if (i % 2 === 0) {
+      for (const lx of [-2.1, 2.1]) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, segLen * 0.65), railMatA);
+        dash.position.set(lx, yMid + 0.08, zMid);
+        dash.rotation.x = pitch;
+        group.add(dash);
+      }
+    }
+  }
+
+  return group;
+}
+
+/**
+ * Scenic Highway Overpass / Canyon Arch Tunnel with glowing LED ribs & open top skylight
+ * so high-flying jumps / Jet Board liftoffs never clip a roof!
+ */
+export function createScenicTunnelMesh(
+  length: number,
+  wallColorHex: string,
+  accentHex: string
+): THREE.Group {
+  const group = new THREE.Group();
+  const safeLen = Math.max(40, length);
+  const halfL = safeLen * 0.5;
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(wallColorHex),
+    metalness: 0.35,
+    roughness: 0.65,
+  });
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    metalness: 0.72,
+    roughness: 0.32,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(accentHex) });
+
+  // Solid side tunnel walls curving inward at top while leaving a wide 7.6m open sky slot!
+  for (const s of [-1, 1]) {
+    const lowerWall = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.2, safeLen), wallMat);
+    lowerWall.position.set(s * 9.2, 3.6, 0);
+    group.add(lowerWall);
+
+    const upperSlope = new THREE.Mesh(new THREE.BoxGeometry(1.0, 5.2, safeLen), wallMat);
+    upperSlope.position.set(s * 7.6, 9.2, 0);
+    upperSlope.rotation.z = s * 0.58;
+    group.add(upperSlope);
+
+    // Continuous glowing LED light strip along the tunnel interior wall
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.32, safeLen), glowMat);
+    strip.position.set(s * 8.55, 4.6, 0);
+    group.add(strip);
+  }
+
+  // Structural arch ribs every ~18m along the tunnel
+  const ribCount = Math.max(3, Math.round(safeLen / 18) + 1);
+  const stepZ = safeLen / (ribCount - 1);
+  for (let i = 0; i < ribCount; i++) {
+    const z = halfL - i * stepZ;
+    for (const s of [-1, 1]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.35, 7.6, 1.15), ribMat);
+      col.position.set(s * 9.05, 3.8, z);
+      group.add(col);
+
+      const arch = new THREE.Mesh(new THREE.BoxGeometry(1.2, 5.4, 1.15), ribMat);
+      arch.position.set(s * 7.5, 9.3, z);
+      arch.rotation.z = s * 0.58;
+      group.add(arch);
+
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.25, 2.2, 0.45), glowMat);
+      lamp.position.set(s * 8.3, 6.2, z);
+      group.add(lamp);
+    }
+  }
+
+  return group;
+}

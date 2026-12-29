@@ -617,27 +617,28 @@ let stackmanCharmTexture: THREE.CanvasTexture | null = null;
 function getStackmanCharmTexture(): THREE.CanvasTexture {
   if (stackmanCharmTexture) return stackmanCharmTexture;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 96;
+  canvas.width = 512;
+  canvas.height = 160;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const g = ctx.createLinearGradient(0, 0, 256, 96);
-    g.addColorStop(0, '#fff2a8');
-    g.addColorStop(0.5, '#ffc928');
-    g.addColorStop(1, '#c78a00');
+    const g = ctx.createLinearGradient(0, 0, 512, 160);
+    g.addColorStop(0, '#fff7bd');
+    g.addColorStop(0.5, '#ffd034');
+    g.addColorStop(1, '#d49000');
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 256, 96);
-    ctx.strokeStyle = '#7a5200';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(5, 5, 246, 86);
-    ctx.fillStyle = '#1a1200';
-    ctx.font = '900 44px Arial Black, Impact, sans-serif';
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = '#5c3b00';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = '#0d0800';
+    ctx.font = '900 84px Arial Black, Impact, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('STACKMAN', 128, 52);
+    ctx.fillText('STACKMAN', 256, 86);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   stackmanCharmTexture = tex;
   return tex;
 }
@@ -665,21 +666,21 @@ function addGoldChains(torso: THREE.Group): void {
       new THREE.Vector3(halfTop * 0.8, 0.2, z),
       new THREE.Vector3(halfTop, 0.315, z + 0.03),
     ]);
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.0085, 6, false), goldMat);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.009, 6, false), goldMat);
     chains.add(tube);
   };
-  makeChain(0.13, 0.13);
-  makeChain(0.17, 0.0);
+  makeChain(0.135, 0.13);
+  makeChain(0.175, -0.01);
 
   // Charm 1: STACKMAN nameplate
   const plateFace = new THREE.MeshStandardMaterial({
     map: getStackmanCharmTexture(),
-    metalness: 0.6,
-    roughness: 0.3,
-    emissive: 0x4a3200,
-    emissiveIntensity: 0.3,
+    metalness: 0.45,
+    roughness: 0.28,
+    emissive: 0x553900,
+    emissiveIntensity: 0.35,
   });
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.016), [
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.084, 0.016), [
     goldMat,
     goldMat,
     goldMat,
@@ -687,7 +688,7 @@ function addGoldChains(torso: THREE.Group): void {
     goldMat,
     plateFace,
   ]);
-  plate.position.set(0, 0.095, z - 0.006);
+  plate.position.set(0, 0.092, z - 0.007);
   chains.add(plate);
 
   // Charm 2: stack of cash
@@ -4943,5 +4944,152 @@ export function createTrafficCarMesh(
   }
 
   return { group, width, length, roofY };
+}
+
+export interface SubwayBusMeshResult {
+  group: THREE.Group;
+  width: number;
+  length: number;
+  roofY: number;
+  rampLength: number;
+}
+
+/**
+ * Subway-Surfers style Metro Transit Bus you can hop onto, run along the roof,
+ * and hop side-to-side between parallel/staggered buses!
+ * Local +Z faces the approaching player; optional front climb-up ramp extends toward +Z.
+ */
+export function createSubwayBusMesh(
+  bodyColorHex: string,
+  accentHex: string,
+  hasFrontRamp: boolean,
+  length = 18.0
+): SubwayBusMeshResult {
+  const group = new THREE.Group();
+  const width = 2.75;
+  const roofY = 2.65;
+  const rampLength = hasFrontRamp ? 7.2 : 0;
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(bodyColorHex),
+    metalness: 0.42,
+    roughness: 0.34,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.25,
+    roughness: 0.45,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    metalness: 0.6,
+    roughness: 0.32,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    emissive: new THREE.Color(accentHex),
+    emissiveIntensity: 0.28,
+    metalness: 0.78,
+    roughness: 0.16,
+  });
+  const accentMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(accentHex) });
+  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff8d6 });
+  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff1e42 });
+
+  // Main transit bus chassis
+  const bodyH = roofY - 0.38;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(width, bodyH, length), bodyMat);
+  body.position.set(0, 0.38 + bodyH * 0.5, 0);
+  group.add(body);
+
+  // Clean walkable roof deck + bright neon runway rails so player sees they can hop on top!
+  const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.12, length * 0.96), roofMat);
+  roofDeck.position.set(0, roofY + 0.02, 0);
+  group.add(roofDeck);
+
+  for (const sx of [-1, 1]) {
+    const roofRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, length * 0.94), accentMat);
+    roofRail.position.set(sx * (width * 0.44), roofY + 0.08, 0);
+    group.add(roofRail);
+  }
+
+  // Center roof chevron strip (glowing neon guide arrows along the roof!)
+  const centerStripe = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.04, length * 0.88), accentMat);
+  centerStripe.position.set(0, roofY + 0.09, 0);
+  group.add(centerStripe);
+
+  // Side neon transit stripe & long panoramic windows
+  for (const sx of [-1, 1]) {
+    const sideStripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, length * 0.96), accentMat);
+    sideStripe.position.set(sx * (width * 0.5 + 0.01), 1.05, 0);
+    group.add(sideStripe);
+
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.85, length * 0.84), glassMat);
+    sideWin.position.set(sx * (width * 0.5 + 0.01), 1.85, 0);
+    group.add(sideWin);
+  }
+
+  // Front windshield & glowing route marquee (at +Z facing player, and -Z rear)
+  const frontWin = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, 0.95, 0.08), glassMat);
+  frontWin.position.set(0, 1.82, length * 0.5 + 0.02);
+  group.add(frontWin);
+
+  const marquee = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, 0.24, 0.08), accentMat);
+  marquee.position.set(0, roofY - 0.16, length * 0.5 + 0.03);
+  group.add(marquee);
+
+  const rearWin = new THREE.Mesh(new THREE.BoxGeometry(width * 0.82, 0.8, 0.08), glassMat);
+  rearWin.position.set(0, 1.85, -length * 0.5 - 0.02);
+  group.add(rearWin);
+
+  // Bumpers, headlights (+Z), taillights (-Z)
+  for (const sz of [-1, 1]) {
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(width + 0.08, 0.28, 0.22), darkMat);
+    bumper.position.set(0, 0.42, sz * (length * 0.5 + 0.04));
+    group.add(bumper);
+  }
+  for (const sx of [-1, 1]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.2, 0.08), headlightMat);
+    hl.position.set(sx * (width * 0.34), 0.78, length * 0.5 + 0.03);
+    group.add(hl);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.2, 0.08), taillightMat);
+    tl.position.set(sx * (width * 0.34), 0.78, -length * 0.5 - 0.03);
+    group.add(tl);
+  }
+
+  // Heavy transit wheels (3 axles)
+  const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.28, 12);
+  wheelGeo.rotateZ(Math.PI / 2);
+  for (const wz of [-length * 0.34, 0, length * 0.34]) {
+    for (const sx of [-1, 1]) {
+      const w = new THREE.Mesh(wheelGeo, darkMat);
+      w.position.set(sx * (width * 0.5 + 0.02), 0.42, wz);
+      group.add(w);
+    }
+  }
+
+  // Optional Subway-Surfers style sloped front climb-up ramp (extends from z = +length/2 to +length/2 + rampLength)
+  if (hasFrontRamp) {
+    const hyp = Math.hypot(rampLength, roofY);
+    const angle = Math.atan2(roofY, rampLength);
+    const rampDeck = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.18, hyp), darkMat);
+    rampDeck.position.set(0, roofY * 0.5, length * 0.5 + rampLength * 0.5);
+    rampDeck.rotation.x = angle;
+    group.add(rampDeck);
+
+    // Glowing neon side rails & center chevron on the climb ramp so players immediately spot it!
+    for (const sx of [-1, 1]) {
+      const rRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, hyp), accentMat);
+      rRail.position.set(sx * (width * 0.44), roofY * 0.5 + 0.12, length * 0.5 + rampLength * 0.5);
+      rRail.rotation.x = angle;
+      group.add(rRail);
+    }
+    const rMid = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.06, hyp * 0.9), accentMat);
+    rMid.position.set(0, roofY * 0.5 + 0.1, length * 0.5 + rampLength * 0.5);
+    rMid.rotation.x = angle;
+    group.add(rMid);
+  }
+
+  return { group, width, length, roofY, rampLength };
 }
 

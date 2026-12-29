@@ -1021,7 +1021,7 @@ export class LivingWorld {
       })
     );
 
-    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.32, 9.2, 8));
+    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.32, 10.8, 8));
     const crossBraceGeo = this.trackGeo(new THREE.BoxGeometry(4.4, 0.16, 0.16));
     const catwalkGeo = this.trackGeo(new THREE.BoxGeometry(9.8, 0.16, 1.05));
     const boardGeo = this.trackGeo(new THREE.BoxGeometry(9.6, 4.8, 0.44));
@@ -1040,27 +1040,27 @@ export class LivingWorld {
 
         const group = new THREE.Group();
         const z = -i * spacing + (side === 1 ? -34 : 0) + 12;
-        const x = side * (16.4 + (i % 2) * 1.4);
+        const x = side * (20.2 + (i % 2) * 1.2);
         group.position.set(x, 0, z);
         // Angle slightly inward toward the highway center so player reads effortlessly!
-        group.rotation.y = -side * 0.24;
+        group.rotation.y = -side * 0.22;
 
         // Twin steel truss columns + diagonal bracing
         for (const px of [-2.4, 2.4]) {
           const pole = new THREE.Mesh(poleGeo, steelMat);
-          pole.position.set(px, 4.6, -0.15);
+          pole.position.set(px, 5.4, -0.15);
           group.add(pole);
         }
-        for (const by of [2.4, 5.2]) {
+        for (const by of [2.8, 6.2]) {
           const brace = new THREE.Mesh(crossBraceGeo, steelMat);
           brace.position.set(0, by, -0.15);
-          brace.rotation.z = by > 3.5 ? 0.32 : -0.32;
+          brace.rotation.z = by > 4.0 ? 0.32 : -0.32;
           group.add(brace);
         }
 
         // Service catwalk beneath billboard
         const catwalk = new THREE.Mesh(catwalkGeo, steelMat);
-        catwalk.position.set(0, 6.75, 0.35);
+        catwalk.position.set(0, 8.35, 0.35);
         group.add(catwalk);
 
         // Billboard sign board with procedural neon Canvas2D texture facing +Z
@@ -1079,7 +1079,7 @@ export class LivingWorld {
           faceMat, // +Z facing approaching racer
           housingMat,
         ]);
-        board.position.set(0, 9.45, 0);
+        board.position.set(0, 11.05, 0);
         group.add(board);
 
         // Glowing neon frame rails + animated pulsing accent bars
@@ -1089,31 +1089,31 @@ export class LivingWorld {
         const pulseMat = this.trackMat(new THREE.MeshBasicMaterial({ color: cSecondary.clone() }));
 
         const topFrame = new THREE.Mesh(frameHGeo, frameMat);
-        topFrame.position.set(0, 11.95, 0);
+        topFrame.position.set(0, 13.55, 0);
         group.add(topFrame);
 
         const botFrame = new THREE.Mesh(frameHGeo, frameMat);
-        botFrame.position.set(0, 6.95, 0);
+        botFrame.position.set(0, 8.55, 0);
         group.add(botFrame);
 
         for (const fx of [-4.86, 4.86]) {
           const vFrame = new THREE.Mesh(frameVGeo, frameMat);
-          vFrame.position.set(fx, 9.45, 0);
+          vFrame.position.set(fx, 11.05, 0);
           group.add(vFrame);
         }
 
         // Animated top & bottom pulsing accent bars + corner beacons
         const topPulse = new THREE.Mesh(pulseBarGeo, pulseMat);
-        topPulse.position.set(0, 12.32, 0.14);
+        topPulse.position.set(0, 13.92, 0.14);
         group.add(topPulse);
 
         const botPulse = new THREE.Mesh(pulseBarGeo, pulseMat);
-        botPulse.position.set(0, 6.58, 0.3);
+        botPulse.position.set(0, 8.18, 0.3);
         group.add(botPulse);
 
         for (const bx of [-4.86, 4.86]) {
           const beacon = new THREE.Mesh(beaconGeo, pulseMat);
-          beacon.position.set(bx, 12.15, 0.15);
+          beacon.position.set(bx, 13.75, 0.15);
           group.add(beacon);
         }
 
@@ -1319,8 +1319,8 @@ export class LivingWorld {
     }
 
     // ---- C. Elevated Glowing Neon Monorail Track & 5-Car Sky-Train ----
-    const trackX = this.skyTrainSide * 28.5;
-    const trackY = 13.6;
+    const trackX = this.skyTrainSide * 35.5;
+    const trackY = 15.2;
 
     const trackSteelMat = this.trackMat(
       new THREE.MeshStandardMaterial({
