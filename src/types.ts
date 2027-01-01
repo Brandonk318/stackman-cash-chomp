@@ -199,6 +199,8 @@ export interface CrewPreset {
   equipped: EquippedGear;
 }
 
+export type CharacterBodyType = 'classic' | 'bubble' | 'stickman' | 'mech';
+
 export interface EquippedGear {
   crewId: string;
   bodyColorId: string;
@@ -206,6 +208,7 @@ export interface EquippedGear {
   shadesId: string;
   jacketId: string;
   boardId: string;
+  bodyType?: CharacterBodyType;
   customSuitColor?: string;
   customBodyColor?: string;
 }

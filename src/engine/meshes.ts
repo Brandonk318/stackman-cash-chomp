@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {
+  CharacterBodyType,
   BodyColorItem,
   HairStyleItem,
   JacketItem,
@@ -16,6 +17,7 @@ import {
 } from './signTextures';
 
 export interface ResolvedGearAppearance {
+  bodyType?: CharacterBodyType;
   body: BodyColorItem;
   hair: HairStyleItem;
   shades: ShadeItem;
@@ -644,7 +646,7 @@ function getStackmanCharmTexture(): THREE.CanvasTexture {
 }
 
 // Two gold chains on the chest: one with a "STACKMAN" nameplate charm, one with a stack-of-cash charm.
-function addGoldChains(torso: THREE.Group): void {
+function addGoldChains(torso: THREE.Group, zFront = -0.158): void {
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xffcc33,
     metalness: 0.95,
@@ -654,7 +656,7 @@ function addGoldChains(torso: THREE.Group): void {
   });
   const chains = new THREE.Group();
   chains.name = 'goldChains';
-  const z = -0.158;
+  const z = zFront;
 
   const makeChain = (halfTop: number, bottomY: number): void => {
     const curve = new THREE.CatmullRomCurve3([
@@ -1679,87 +1681,144 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
     metalness: 0.08,
   });
 
+  const bodyType = gear.bodyType ?? 'classic';
+  const suitPrimaryCol = new THREE.Color(gear.jacket.primaryColor || '#f5f7fb');
+  const suitMat = new THREE.MeshStandardMaterial({
+    color: suitPrimaryCol,
+    roughness: bodyType === 'bubble' ? 0.16 : bodyType === 'mech' ? 0.28 : 0.42,
+    metalness: bodyType === 'mech' ? 0.62 : bodyType === 'bubble' ? 0.18 : 0.14,
+  });
+  const neonAccentMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(gear.jacket.trimGlow || '#00f5ff'),
+  });
+
   const pelvis = new THREE.Group();
   pelvis.position.y = -0.24;
   centerPivot.add(pelvis);
 
-  // Straight rectangular flat-3D denim hip/waist block (exact 0.58 width flush with torso & legs!)
-  const jeansPelvis = new THREE.Mesh(
-    createPegmanTorsoGeometry(0.585, 0.585, 0.145, 0.225, 0.02, 0.012, 0.012),
-    jeansMat
-  );
-  jeansPelvis.position.y = 0.015;
-  jeansPelvis.castShadow = true;
-  pelvis.add(jeansPelvis);
-
-  const beltMesh = new THREE.Mesh(
-    createPegmanTorsoGeometry(0.60, 0.60, 0.048, 0.236, 0.014, 0.01, 0.01),
-    beltLeatherMat
-  );
-  beltMesh.position.y = 0.068;
-  pelvis.add(beltMesh);
-
-  const buckleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.046, 0.022), beltBuckleMat);
-  buckleMesh.position.set(0, 0.068, -0.132);
-  pelvis.add(buckleMesh);
-
-  // Helper to build exact straight rectangular flat-3D Pegman legs (outer edges 100% flush with torso!)
-  // Left leg: x = -0.175 (spans -0.292 to -0.058), Right leg: x = +0.175 (spans +0.058 to +0.292) -> crisp 0.116 center gap!
-  const makeLeg = (xSign: number) => {
-    const hip = new THREE.Group();
-    hip.position.set(xSign * 0.175, -0.03, 0);
-
-    // Straight flat-3D rectangular blue denim thigh column
-    const thigh = new THREE.Mesh(
-      createPegmanTorsoGeometry(0.232, 0.232, 0.26, 0.215, 0.016, 0.01, 0.01),
+  if (bodyType === 'classic') {
+    const jeansPelvis = new THREE.Mesh(
+      createPegmanTorsoGeometry(0.585, 0.585, 0.145, 0.225, 0.02, 0.012, 0.012),
       jeansMat
     );
-    thigh.position.y = -0.135;
-    thigh.castShadow = true;
-    hip.add(thigh);
+    jeansPelvis.position.y = 0.015;
+    jeansPelvis.castShadow = true;
+    pelvis.add(jeansPelvis);
+
+    const beltMesh = new THREE.Mesh(
+      createPegmanTorsoGeometry(0.60, 0.60, 0.048, 0.236, 0.014, 0.01, 0.01),
+      beltLeatherMat
+    );
+    beltMesh.position.y = 0.068;
+    pelvis.add(beltMesh);
+
+    const buckleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.046, 0.022), beltBuckleMat);
+    buckleMesh.position.set(0, 0.068, -0.132);
+    pelvis.add(buckleMesh);
+  } else if (bodyType === 'bubble') {
+    const hipBubble = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 14), jeansMat);
+    hipBubble.scale.set(1.15, 0.65, 0.95);
+    hipBubble.position.y = 0.02;
+    pelvis.add(hipBubble);
+  } else if (bodyType === 'stickman') {
+    const hipJoint = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), jeansMat);
+    hipJoint.position.y = 0.02;
+    pelvis.add(hipJoint);
+  } else {
+    // mech pelvis
+    const mechHip = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.18, 0.30), suitMat);
+    mechHip.position.y = 0.02;
+    pelvis.add(mechHip);
+    const mechBelt = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.32), neonAccentMat);
+    mechBelt.position.y = 0.08;
+    pelvis.add(mechBelt);
+  }
+
+  const makeLeg = (xSign: number) => {
+    const hip = new THREE.Group();
+    const hipX = bodyType === 'bubble' ? xSign * 0.20 : bodyType === 'stickman' ? xSign * 0.14 : xSign * 0.175;
+    hip.position.set(hipX, -0.03, 0);
 
     const knee = new THREE.Group();
     knee.position.y = -0.265;
     hip.add(knee);
 
-    // Straight flat-3D rectangular blue denim lower leg column + crisp denim cuff
-    const shin = new THREE.Mesh(
-      createPegmanTorsoGeometry(0.230, 0.230, 0.21, 0.212, 0.016, 0.01, 0.01),
-      jeansMat
-    );
-    shin.position.y = -0.105;
-    shin.castShadow = true;
-    knee.add(shin);
-
-    const jeanCuff = new THREE.Mesh(
-      createPegmanTorsoGeometry(0.236, 0.236, 0.04, 0.218, 0.01, 0.008, 0.008),
-      jeansCuffMat
-    );
-    jeanCuff.position.y = -0.205;
-    knee.add(jeanCuff);
-
-    // Blocky flat-3D dark leather boot flush with the straight Pegman leg silhouette
     const boot = new THREE.Group();
     boot.position.set(0, -0.285, -0.025);
 
-    const bootBody = new THREE.Mesh(
-      createPegmanTorsoGeometry(0.234, 0.238, 0.135, 0.27, 0.016, 0.01, 0.01),
-      bootLeatherMat
-    );
-    bootBody.position.set(0, 0.005, 0.0);
-    bootBody.castShadow = true;
-    boot.add(bootBody);
+    if (bodyType === 'bubble') {
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.16, 8, 12), jeansMat);
+      thigh.position.y = -0.135;
+      hip.add(thigh);
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.15, 8, 12), jeansMat);
+      shin.position.y = -0.115;
+      knee.add(shin);
+      const bubbleShoe = new THREE.Mesh(new THREE.SphereGeometry(0.165, 16, 12), bootLeatherMat);
+      bubbleShoe.scale.set(0.95, 0.65, 1.35);
+      bubbleShoe.position.set(0, 0.03, -0.03);
+      boot.add(bubbleShoe);
+    } else if (bodyType === 'stickman') {
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.054, 0.28, 12), jeansMat);
+      thigh.position.y = -0.135;
+      hip.add(thigh);
+      const kneeDot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), jeansMat);
+      knee.add(kneeDot);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.048, 0.24, 12), jeansMat);
+      shin.position.y = -0.12;
+      knee.add(shin);
+      const sneaker = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.10, 0.25), bootLeatherMat);
+      sneaker.position.set(0, 0.02, -0.03);
+      boot.add(sneaker);
+    } else if (bodyType === 'mech') {
+      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.24), suitMat);
+      thigh.position.y = -0.135;
+      hip.add(thigh);
+      const kneeCap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.26), neonAccentMat);
+      knee.add(kneeCap);
+      const shin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.23, 0.24), suitMat);
+      shin.position.y = -0.115;
+      knee.add(shin);
+      const mechFoot = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.13, 0.30), bootLeatherMat);
+      mechFoot.position.set(0, 0.025, -0.02);
+      boot.add(mechFoot);
+    } else {
+      const thigh = new THREE.Mesh(
+        createPegmanTorsoGeometry(0.232, 0.232, 0.26, 0.215, 0.016, 0.01, 0.01),
+        jeansMat
+      );
+      thigh.position.y = -0.135;
+      thigh.castShadow = true;
+      hip.add(thigh);
 
-    const bootToe = new THREE.Mesh(new THREE.BoxGeometry(0.218, 0.075, 0.085), bootLeatherMat);
-    bootToe.position.set(0, -0.022, -0.145);
-    boot.add(bootToe);
+      const shin = new THREE.Mesh(
+        createPegmanTorsoGeometry(0.230, 0.230, 0.21, 0.212, 0.016, 0.01, 0.01),
+        jeansMat
+      );
+      shin.position.y = -0.105;
+      shin.castShadow = true;
+      knee.add(shin);
 
-    const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.036, 0.34), bootSoleMat);
-    bootSole.position.set(0, -0.068, -0.015);
-    boot.add(bootSole);
+      const jeanCuff = new THREE.Mesh(
+        createPegmanTorsoGeometry(0.236, 0.236, 0.04, 0.218, 0.01, 0.008, 0.008),
+        jeansCuffMat
+      );
+      jeanCuff.position.y = -0.205;
+      knee.add(jeanCuff);
+
+      const bootBody = new THREE.Mesh(
+        createPegmanTorsoGeometry(0.234, 0.238, 0.135, 0.27, 0.016, 0.01, 0.01),
+        bootLeatherMat
+      );
+      bootBody.position.set(0, 0.032, -0.015);
+      bootBody.castShadow = true;
+      boot.add(bootBody);
+
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.036, 0.282), bootSoleMat);
+      sole.position.set(0, -0.036, -0.015);
+      boot.add(sole);
+    }
 
     knee.add(boot);
-
     pelvis.add(hip);
     return { hip, knee };
   };
@@ -1767,52 +1826,127 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
 
-  // Straight-sided flat-3D rectangular Pegman Torso (exact vertical continuity with the legs!)
   const torso = new THREE.Group();
   torso.position.y = 0.37;
   pelvis.add(torso);
 
-  const torsoMesh = new THREE.Mesh(
-    createPegmanTorsoGeometry(0.585, 0.585, 0.66, 0.22, 0.024, 0.085, 0.015),
-    bodyMat
-  );
-  torsoMesh.position.y = 0.01;
-  torsoMesh.castShadow = true;
-  torso.add(torsoMesh);
-
-  // Flush close-hugging flat-3D Pegman Arms with semicircular rounded yellow pill hand tips!
-  // Positioned right against the ±0.295 jacket edges so arms hug the body just like the reference image!
-  const makeArm = (xSign: number) => {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(xSign * 0.372, 0.265, 0);
-
-    const upper = new THREE.Mesh(
-      createPegmanArmSlabGeometry(0.15, 0.30, 0.17, true, false, 0.018),
+  if (bodyType === 'bubble') {
+    // Big glossy inflatable Bubble-Body torso!
+    const bubbleTorso = new THREE.Mesh(new THREE.SphereGeometry(0.45, 24, 18), suitMat);
+    bubbleTorso.scale.set(1.06, 0.88, 0.88);
+    bubbleTorso.position.y = 0.02;
+    torso.add(bubbleTorso);
+    const bubbleCollar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.055, 10, 20), beltLeatherMat);
+    bubbleCollar.rotation.x = Math.PI / 2;
+    bubbleCollar.position.y = 0.34;
+    torso.add(bubbleCollar);
+  } else if (bodyType === 'stickman') {
+    // Sleek 3D Stickman core + customizable fitted dress-suit vest/jacket!
+    const stickCore = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.68, 12), bodyMat);
+    stickCore.position.y = 0.02;
+    torso.add(stickCore);
+    const stickSuitVest = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.125, 0.56, 14), suitMat);
+    stickSuitVest.position.y = 0.0;
+    torso.add(stickSuitVest);
+    const collarBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.14), suitMat);
+    collarBar.position.y = 0.26;
+    torso.add(collarBar);
+  } else if (bodyType === 'mech') {
+    // Broad armored Cyber-Mech chestplate + glowing arc-reactor core!
+    const mechTorso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.66, 0.34), suitMat);
+    mechTorso.position.y = 0.02;
+    torso.add(mechTorso);
+    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.024, 8, 16), neonAccentMat);
+    coreRing.position.set(0, 0.08, -0.18);
+    torso.add(coreRing);
+  } else {
+    const torsoMesh = new THREE.Mesh(
+      createPegmanTorsoGeometry(0.585, 0.585, 0.66, 0.22, 0.024, 0.085, 0.015),
       bodyMat
     );
-    upper.position.y = -0.125;
-    upper.castShadow = true;
-    shoulder.add(upper);
+    torsoMesh.position.y = 0.01;
+    torsoMesh.castShadow = true;
+    torso.add(torsoMesh);
+  }
+
+  const makeArm = (xSign: number) => {
+    const shoulder = new THREE.Group();
+    const shX =
+      bodyType === 'bubble'
+        ? xSign * 0.49
+        : bodyType === 'stickman'
+          ? xSign * 0.25
+          : bodyType === 'mech'
+            ? xSign * 0.45
+            : xSign * 0.372;
+    shoulder.position.set(shX, 0.265, 0);
 
     const forearm = new THREE.Group();
     forearm.position.y = -0.275;
     shoulder.add(forearm);
 
-    const lower = new THREE.Mesh(
-      createPegmanArmSlabGeometry(0.146, 0.23, 0.165, false, false, 0.016),
-      bodyMat
-    );
-    lower.position.y = -0.095;
-    forearm.add(lower);
+    if (bodyType === 'bubble') {
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.18, 8, 12), suitMat);
+      upper.position.y = -0.13;
+      shoulder.add(upper);
+      const lower = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.16, 8, 12), suitMat);
+      lower.position.y = -0.10;
+      forearm.add(lower);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 12), bodyMat);
+      hand.position.y = -0.24;
+      forearm.add(hand);
+    } else if (bodyType === 'stickman') {
+      const shDot = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), suitMat);
+      shoulder.add(shDot);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.046, 0.28, 10), suitMat);
+      upper.position.y = -0.135;
+      shoulder.add(upper);
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.042, 0.24, 10), suitMat);
+      lower.position.y = -0.11;
+      forearm.add(lower);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), bodyMat);
+      hand.position.y = -0.245;
+      forearm.add(hand);
+    } else if (bodyType === 'mech') {
+      const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.20, 0.28), suitMat);
+      pauldron.position.y = 0.04;
+      shoulder.add(pauldron);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.04, 0.29), neonAccentMat);
+      trim.position.y = 0.12;
+      shoulder.add(trim);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.26, 0.18), suitMat);
+      upper.position.y = -0.14;
+      shoulder.add(upper);
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.24, 0.20), suitMat);
+      lower.position.y = -0.11;
+      forearm.add(lower);
+      const hand = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.16), bodyMat);
+      hand.position.y = -0.25;
+      forearm.add(hand);
+    } else {
+      const upper = new THREE.Mesh(
+        createPegmanArmSlabGeometry(0.15, 0.30, 0.17, true, false, 0.018),
+        bodyMat
+      );
+      upper.position.y = -0.125;
+      upper.castShadow = true;
+      shoulder.add(upper);
 
-    // Classic semicircular rounded-pill Pegman hand tip emerging cleanly from sleeve cuff!
-    const hand = new THREE.Mesh(
-      createPegmanArmSlabGeometry(0.148, 0.16, 0.162, false, true, 0.018),
-      bodyMat
-    );
-    hand.position.y = -0.245;
-    hand.castShadow = true;
-    forearm.add(hand);
+      const lower = new THREE.Mesh(
+        createPegmanArmSlabGeometry(0.146, 0.23, 0.165, false, false, 0.016),
+        bodyMat
+      );
+      lower.position.y = -0.095;
+      forearm.add(lower);
+
+      const hand = new THREE.Mesh(
+        createPegmanArmSlabGeometry(0.148, 0.16, 0.162, false, true, 0.018),
+        bodyMat
+      );
+      hand.position.y = -0.245;
+      hand.castShadow = true;
+      forearm.add(hand);
+    }
 
     torso.add(shoulder);
     return { shoulder, forearm };
@@ -1821,17 +1955,33 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   const leftArm = makeArm(-1);
   const rightArm = makeArm(1);
 
-  // Attach plain regular black leather jacket (zero designs!) flush onto the flat-3D Pegman torso & arms
-  attachJacketToTorso(torso, gear.jacket, leftArm.shoulder, rightArm.shoulder, leftArm.forearm, rightArm.forearm);
-  addGoldChains(torso);
+  if (bodyType === 'classic') {
+    attachJacketToTorso(torso, gear.jacket, leftArm.shoulder, rightArm.shoulder, leftArm.forearm, rightArm.forearm);
+    addGoldChains(torso, -0.158);
+  } else if (bodyType === 'bubble') {
+    addGoldChains(torso, -0.40);
+  } else if (bodyType === 'stickman') {
+    addGoldChains(torso, -0.155);
+  } else {
+    addGoldChains(torso, -0.185);
+  }
 
-  // Head Group — BIG iconic circular flat-3D Pegman head sitting DIRECTLY atop the flat shoulders (NO skinny neck!)
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.675, 0);
+  headGroup.position.set(0, bodyType === 'bubble' ? 0.72 : 0.675, 0);
   torso.add(headGroup);
 
-  const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.325, 32, 24), bodyMat);
-  headMesh.scale.set(1.0, 1.0, 0.74);
+  const headGeo =
+    bodyType === 'mech'
+      ? new THREE.BoxGeometry(0.56, 0.56, 0.46)
+      : bodyType === 'bubble'
+        ? new THREE.SphereGeometry(0.36, 28, 20)
+        : new THREE.SphereGeometry(0.325, 32, 24);
+  const headMesh = new THREE.Mesh(headGeo, bodyMat);
+  if (bodyType === 'classic') {
+    headMesh.scale.set(1.0, 1.0, 0.74);
+  } else if (bodyType === 'bubble') {
+    headMesh.scale.set(1.04, 1.0, 0.96);
+  }
   headMesh.castShadow = true;
   headGroup.add(headMesh);
 

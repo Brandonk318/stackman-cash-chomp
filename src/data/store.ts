@@ -1,4 +1,5 @@
 import type {
+  CharacterBodyType,
   PlayerSaveData,
   RaceCategoryId,
   ReplayFrame,
@@ -224,6 +225,7 @@ export class GameStore {
             shadesId: parsed.equipped?.shadesId ?? defaults.equipped.shadesId,
             jacketId: parsed.equipped?.jacketId ?? defaults.equipped.jacketId,
             boardId: parsed.equipped?.boardId ?? defaults.equipped.boardId,
+            bodyType: parsed.equipped?.bodyType,
             customSuitColor: parsed.equipped?.customSuitColor,
             customBodyColor: parsed.equipped?.customBodyColor,
           };
@@ -363,6 +365,12 @@ export class GameStore {
       this.equipItem(category, id);
     }
     return true;
+  }
+
+  setBodyType(bodyType: CharacterBodyType): void {
+    this.state.equipped.bodyType = bodyType;
+    this.saveState();
+    this.notify();
   }
 
   setCustomAvatarColors(suitColor?: string, bodyColor?: string): void {

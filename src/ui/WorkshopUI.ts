@@ -13,6 +13,7 @@ import { audioEngine } from '../engine/AudioEngine';
 import { createPegmanRig, type PegmanRig } from '../engine/meshes';
 import type {
   BodyColorItem,
+  CharacterBodyType,
   CrewPreset,
   EquippedGear,
   HairStyleItem,
@@ -267,6 +268,12 @@ export class WorkshopUI {
           <button type="button" class="avatar-mini-btn" data-avatar-reset>↺ WHITE SUIT</button>
         </div>
       </div>
+      <div class="avatar-body-types" data-body-types>
+        <button type="button" class="avatar-body-btn active" data-body-type="classic">🧍 CLASSIC</button>
+        <button type="button" class="avatar-body-btn" data-body-type="bubble">🫧 BUBBLE</button>
+        <button type="button" class="avatar-body-btn" data-body-type="stickman">✏️ STICKMAN</button>
+        <button type="button" class="avatar-body-btn" data-body-type="mech">🤖 MECH</button>
+      </div>
       <div class="avatar-creator-controls">
         <label class="avatar-color-picker">
           <span>SUIT & TRAIL</span>
@@ -296,6 +303,17 @@ export class WorkshopUI {
     });
     creatorBar.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
+      const bodyBtn = target.closest<HTMLButtonElement>('[data-body-type]');
+      if (bodyBtn?.dataset.bodyType) {
+        audioEngine.unlock();
+        audioEngine.playUiClick();
+        const bt = bodyBtn.dataset.bodyType as CharacterBodyType;
+        gameStore.setBodyType(bt);
+        creatorBar.querySelectorAll<HTMLButtonElement>('[data-body-type]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.bodyType === bt);
+        });
+        return;
+      }
       const swatchBtn = target.closest<HTMLButtonElement>('[data-swatch]');
       if (swatchBtn?.dataset.swatch) {
         audioEngine.unlock();
@@ -312,7 +330,11 @@ export class WorkshopUI {
         const headPick = swatches[Math.floor(Math.random() * swatches.length)].hex;
         if (suitInput) suitInput.value = pick;
         if (bodyInput) bodyInput.value = headPick;
+        const bTypes: CharacterBodyType[] = ['classic', 'bubble', 'stickman', 'mech'];
+        const randBt = bTypes[Math.floor(Math.random() * bTypes.length)];
+        gameStore.setBodyType(randBt);
         gameStore.setCustomAvatarColors(pick, headPick);
+        creatorBar.querySelectorAll<HTMLButtonElement>('[data-body-type]').forEach((b) => b.classList.toggle('active', b.dataset.bodyType === randBt));
         return;
       }
       if (target.closest('[data-avatar-reset]')) {
@@ -320,7 +342,9 @@ export class WorkshopUI {
         audioEngine.playUiClick();
         if (suitInput) suitInput.value = '#f5f7fb';
         if (bodyInput) bodyInput.value = '#ffbe0b';
+        gameStore.setBodyType('classic');
         gameStore.setCustomAvatarColors('', '');
+        creatorBar.querySelectorAll<HTMLButtonElement>('[data-body-type]').forEach((b) => b.classList.toggle('active', b.dataset.bodyType === 'classic'));
       }
     });
     catalog.appendChild(creatorBar);

@@ -3048,12 +3048,33 @@ export class GameEngine {
     mesh.frustumCulled = false;
     world.add(mesh);
 
-    // Upright 3D Stackman Body Hologram afterimages (shared geometries, 0 per-frame allocs!)
-    const headGeo = new THREE.SphereGeometry(0.31, 14, 12);
-    headGeo.scale(1.0, 1.0, 0.74);
-    const torsoGeo = new THREE.BoxGeometry(0.60, 0.66, 0.24);
-    const armGeo = new THREE.CapsuleGeometry(0.085, 0.44, 4, 8);
-    const legGeo = new THREE.BoxGeometry(0.22, 0.64, 0.22);
+    // Upright 3D Body Hologram afterimages matching active bodyType (classic / bubble / stickman / mech)!
+    const bt = this.resolvedGear?.bodyType ?? 'classic';
+    const headGeo =
+      bt === 'mech'
+        ? new THREE.BoxGeometry(0.54, 0.54, 0.44)
+        : new THREE.SphereGeometry(bt === 'bubble' ? 0.35 : 0.31, 14, 12);
+    if (bt === 'classic') headGeo.scale(1.0, 1.0, 0.74);
+    const torsoGeo =
+      bt === 'bubble'
+        ? new THREE.SphereGeometry(0.44, 14, 12)
+        : bt === 'stickman'
+          ? new THREE.CylinderGeometry(0.12, 0.11, 0.64, 10)
+          : bt === 'mech'
+            ? new THREE.BoxGeometry(0.68, 0.66, 0.32)
+            : new THREE.BoxGeometry(0.60, 0.66, 0.24);
+    const armGeo =
+      bt === 'bubble'
+        ? new THREE.CapsuleGeometry(0.12, 0.34, 4, 8)
+        : bt === 'stickman'
+          ? new THREE.CylinderGeometry(0.045, 0.045, 0.54, 8)
+          : new THREE.CapsuleGeometry(0.085, 0.44, 4, 8);
+    const legGeo =
+      bt === 'bubble'
+        ? new THREE.CapsuleGeometry(0.14, 0.36, 4, 8)
+        : bt === 'stickman'
+          ? new THREE.CylinderGeometry(0.052, 0.048, 0.62, 8)
+          : new THREE.BoxGeometry(0.22, 0.64, 0.22);
 
     const ghostCount = this.isMobileDevice ? 9 : 12;
     this.shadowTrailGhosts = [];

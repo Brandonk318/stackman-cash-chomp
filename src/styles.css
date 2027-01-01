@@ -5895,3 +5895,33 @@ button {
 .intro-flash-overlay.flash-on {
   opacity: 1;
 }
+
+.avatar-body-types {
+  display: flex;
+  gap: 5px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.avatar-body-types::-webkit-scrollbar {
+  display: none;
+}
+.avatar-body-btn {
+  flex: 1 0 auto;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #e2e8f0;
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.avatar-body-btn.active {
+  background: linear-gradient(135deg, #00f5ff 0%, #3b82f6 100%);
+  color: #060918;
+  border-color: #a5f3fc;
+}

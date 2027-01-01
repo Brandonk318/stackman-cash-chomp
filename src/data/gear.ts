@@ -1,5 +1,6 @@
 import type {
   BodyColorItem,
+  CharacterBodyType,
   CrewPreset,
   EquippedGear,
   HairStyleItem,
@@ -897,6 +898,63 @@ export const CREW_PRESETS: CrewPreset[] = [
       customBodyColor: '#c084fc',
     },
   },
+  {
+    id: 'bubble_stack',
+    name: 'Bubble Stack',
+    title: 'Bouncy Inflatable Gloss Runner',
+    bio: 'Puffy, glossy bubble-body silhouette wearing a tailored suit, shades, and gold chains.',
+    tagline: 'BOUNCY. GLOSSY. UNSTOPPABLE.',
+    price: 0,
+    equipped: {
+      crewId: 'bubble_stack',
+      bodyColorId: 'maps_yellow',
+      hairId: 'flaming_inferno',
+      shadesId: 'aviator_neon',
+      jacketId: 'flame_moto',
+      boardId: 'green_i95_exit',
+      bodyType: 'bubble',
+      customSuitColor: '#38bdf8',
+      customBodyColor: '#fde047',
+    },
+  },
+  {
+    id: 'stickman_pro',
+    name: 'Stickman Pro',
+    title: 'Dressable Custom Stickman',
+    bio: 'Ultra-agile 3D stickman dressed in a customizable tailored suit, sneakers, shades, and gold chains.',
+    tagline: 'SLIM FRAME. MAX VELOCITY.',
+    price: 0,
+    equipped: {
+      crewId: 'stickman_pro',
+      bodyColorId: 'maps_yellow',
+      hairId: 'flaming_inferno',
+      shadesId: 'aviator_neon',
+      jacketId: 'flame_moto',
+      boardId: 'green_i95_exit',
+      bodyType: 'stickman',
+      customSuitColor: '#f5f7fb',
+      customBodyColor: '#ffbe0b',
+    },
+  },
+  {
+    id: 'mecha_stack',
+    name: 'Mecha Stack',
+    title: 'Armored Cyber-Bot Racer',
+    bio: 'Heavy cyber-armored mech body with shoulder pauldrons, glowing core, and full custom suit paint.',
+    tagline: 'STEEL ARMOR. NEON OVERDRIVE.',
+    price: 0,
+    equipped: {
+      crewId: 'mecha_stack',
+      bodyColorId: 'cyber_cyan',
+      hairId: 'flaming_inferno',
+      shadesId: 'aviator_neon',
+      jacketId: 'flame_moto',
+      boardId: 'green_i95_exit',
+      bodyType: 'mech',
+      customSuitColor: '#1e293b',
+      customBodyColor: '#00f5ff',
+    },
+  },
 ];
 
 export interface ResolvedGear {
@@ -906,6 +964,7 @@ export interface ResolvedGear {
   jacket: JacketItem;
   board: TrafficSignBoard;
   crew: CrewPreset;
+  bodyType: CharacterBodyType;
 }
 
 export function resolveEquippedGear(eq: EquippedGear): ResolvedGear {
@@ -921,5 +980,6 @@ export function resolveEquippedGear(eq: EquippedGear): ResolvedGear {
     : baseJacket;
   const board = TRAFFIC_SIGN_BOARDS.find((b) => b.id === eq.boardId) ?? TRAFFIC_SIGN_BOARDS[0];
   const crew = CREW_PRESETS.find((c) => c.id === eq.crewId) ?? CREW_PRESETS[0];
-  return { body, hair, shades, jacket, board, crew };
+  const bodyType: CharacterBodyType = eq.bodyType ?? 'classic';
+  return { body, hair, shades, jacket, board, crew, bodyType };
 }
