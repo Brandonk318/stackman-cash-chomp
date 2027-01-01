@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import './styles.css';
 import { resolveEquippedGear } from './data/gear';
 import {
@@ -19,6 +20,7 @@ import {
 import { gameStore } from './data/store';
 import { audioEngine } from './engine/AudioEngine';
 import { GameEngine } from './engine/GameEngine';
+import { createPegmanRig } from './engine/meshes';
 import {
   multiplayerManager,
   type MultiplayerMember,
@@ -38,7 +40,7 @@ import type {
   SavedReplay,
 } from './types';
 
-type AppView = 'menu' | 'map' | 'workshop' | 'boards' | 'replays' | 'minigame' | 'race' | 'replay';
+type AppView = 'intro' | 'menu' | 'map' | 'workshop' | 'boards' | 'replays' | 'minigame' | 'race' | 'replay';
 
 function escapeHtml(value: string): string {
   return value
@@ -94,6 +96,7 @@ class NeonPegmanApp {
   private gameHud: GameHUD | null = null;
   private replayOverlay: ReplayOverlay | null = null;
   private pauseOverlayEl: HTMLDivElement | null = null;
+  private introCleanup: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -141,7 +144,7 @@ class NeonPegmanApp {
     });
 
     this.syncNavStats(gameStore.getState());
-    this.switchView('menu');
+    this.switchView('intro');
     this.checkUrlMultiplayerInvite();
   }
 
@@ -351,6 +354,10 @@ class NeonPegmanApp {
       this.gameHud.dispose();
       this.gameHud = null;
     }
+    if (this.introCleanup) {
+      this.introCleanup();
+      this.introCleanup = null;
+    }
     if (this.replayOverlay) {
       this.replayOverlay.dispose();
       this.replayOverlay = null;
@@ -369,7 +376,7 @@ class NeonPegmanApp {
     this.teardownCurrentView();
     this.activeView = view;
 
-    const isFullscreen3D = view === 'race' || view === 'replay' || view === 'menu';
+    const isFullscreen3D = view === 'race' || view === 'replay' || view === 'menu' || view === 'intro';
     this.topNavEl.classList.toggle('hidden', isFullscreen3D);
     this.stageEl.classList.toggle('fullscreen', isFullscreen3D);
 
@@ -384,7 +391,9 @@ class NeonPegmanApp {
       audioEngine.startMusic();
     }
 
-    if (view === 'menu') {
+    if (view === 'intro') {
+      this.mountIntroAttractView(state);
+    } else if (view === 'menu') {
       this.mountOpeningMenuView(state);
     } else if (view === 'map') {
       this.mountMapView(state);
@@ -397,6 +406,173 @@ class NeonPegmanApp {
     } else if (view === 'replays') {
       this.renderReplaysView();
     }
+  }
+
+  private mountIntroAttractView(state: PlayerSaveData): void {
+    const wrap = document.createElement('div');
+    wrap.className = 'intro-attract-screen';
+    wrap.innerHTML = `
+      <div class="intro-attract-canvas-wrap" data-intro-canvas></div>
+      <div class="intro-attract-hud">
+        <div class="intro-attract-top">
+          <div class="intro-live-pill">⚡ LIVE HIGHWAY PREVIEW • 240 KM/H</div>
+          <button type="button" class="intro-skip-btn" data-intro-skip>SKIP ⏭</button>
+        </div>
+        <div class="intro-attract-bottom">
+          <div class="intro-attract-title">STACKMAN</div>
+          <div class="intro-attract-sub">CASH CHOMP • LOADING MENU...</div>
+        </div>
+      </div>
+    `;
+    this.stageEl.appendChild(wrap);
+
+    const host = wrap.querySelector<HTMLDivElement>('[data-intro-canvas]')!;
+    const width = Math.max(300, host.clientWidth || window.innerWidth);
+    const height = Math.max(240, host.clientHeight || window.innerHeight);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0c0624');
+    scene.fog = new THREE.FogExp2(0x1b0b3d, 0.014);
+
+    const camera = new THREE.PerspectiveCamera(58, width / height, 0.1, 180);
+    const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    renderer.setSize(width, height, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    host.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.85));
+    scene.add(new THREE.HemisphereLight(0x00f5ff, 0xff2a85, 0.95));
+    const dir = new THREE.DirectionalLight(0xfff5e4, 1.4);
+    dir.position.set(10, 22, 14);
+    scene.add(dir);
+
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(16, 220),
+      new THREE.MeshStandardMaterial({ color: 0x0b1024, roughness: 0.75, metalness: 0.2 })
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(0, 0, -70);
+    scene.add(road);
+
+    const stripeMatA = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
+    const stripeMatB = new THREE.MeshBasicMaterial({ color: 0xff1f8f });
+    const dashes: THREE.Mesh[] = [];
+    for (let i = 0; i < 18; i++) {
+      for (const lx of [-2.4, 2.4]) {
+        const d = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 3.2), stripeMatA);
+        d.position.set(lx, 0.03, 10 - i * 8);
+        scene.add(d);
+        dashes.push(d);
+      }
+    }
+    const arches: THREE.Group[] = [];
+    const archGeo = new THREE.TorusGeometry(9.2, 0.22, 6, 24, Math.PI);
+    for (let i = 0; i < 8; i++) {
+      const g = new THREE.Group();
+      const m = new THREE.Mesh(archGeo, i % 2 === 0 ? stripeMatA : stripeMatB);
+      g.add(m);
+      g.position.set(0, 0, -i * 18);
+      scene.add(g);
+      arches.push(g);
+    }
+
+    const resolved = resolveEquippedGear(state.equipped);
+    const rig = createPegmanRig(resolved);
+    scene.add(rig.group);
+
+    let rafId = 0;
+    let finished = false;
+    const tStart = performance.now();
+    const INTRO_DURATION = 3.2;
+
+    const triggerFlashToMenu = () => {
+      if (finished) return;
+      finished = true;
+      const flash = document.createElement('div');
+      flash.className = 'intro-flash-overlay';
+      document.body.appendChild(flash);
+      requestAnimationFrame(() => flash.classList.add('flash-on'));
+      window.setTimeout(() => {
+        if (this.activeView === 'intro') {
+          this.switchView('menu');
+        }
+        flash.classList.remove('flash-on');
+        window.setTimeout(() => flash.remove(), 280);
+      }, 220);
+    };
+
+    const onSkip = (ev: Event) => {
+      ev.stopPropagation();
+      this.ensureAudioUnlocked();
+      triggerFlashToMenu();
+    };
+    wrap.addEventListener('click', onSkip);
+    wrap.querySelector('[data-intro-skip]')?.addEventListener('click', onSkip);
+
+    const onResize = () => {
+      const w = Math.max(200, host.clientWidth || window.innerWidth);
+      const h = Math.max(200, host.clientHeight || window.innerHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    };
+    window.addEventListener('resize', onResize);
+
+    const animate = (now: number) => {
+      if (finished) return;
+      rafId = requestAnimationFrame(animate);
+      const t = (now - tStart) / 1000;
+      const dt = 0.016;
+
+      const px = Math.sin(t * 2.2) * 2.8;
+      const lean = Math.cos(t * 2.2) * 0.65;
+      const py = t > 1.7 && t < 2.5 ? Math.sin(((t - 1.7) / 0.8) * Math.PI) * 2.4 : 0;
+      rig.group.position.set(px, py, 0);
+      rig.update({
+        dt,
+        time: t,
+        speedRatio: 1.15,
+        leanX: lean,
+        airborne: py > 0.1,
+        animType: py > 0.2 ? 'frontflip' : 'surf',
+        animProgress: py > 0.2 ? (t - 1.7) / 0.8 : 0,
+        flameBoost: 1.8,
+        boardVisible: true,
+        wallTilt: 0,
+      });
+
+      const spd = 56 * dt;
+      for (const d of dashes) {
+        d.position.z += spd;
+        if (d.position.z > 16) d.position.z -= 144;
+      }
+      for (const a of arches) {
+        a.position.z += spd;
+        if (a.position.z > 14) a.position.z -= 144;
+      }
+
+      const p = Math.min(1, t / 2.2);
+      const angle = THREE.MathUtils.lerp(2.65, 0.12, p * p * (3 - 2 * p));
+      const dist = THREE.MathUtils.lerp(5.2, 7.2, p);
+      camera.position.set(px * 0.55 + Math.sin(angle) * dist, 2.3 + p * 1.4, Math.cos(angle) * dist);
+      camera.lookAt(px * 0.7, py + 1.35, -6 * p);
+
+      renderer.render(scene, camera);
+
+      if (t >= INTRO_DURATION) {
+        triggerFlashToMenu();
+      }
+    };
+    rafId = requestAnimationFrame(animate);
+
+    this.introCleanup = () => {
+      finished = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+      rig.dispose();
+      renderer.dispose();
+    };
   }
 
   private mountOpeningMenuView(state: PlayerSaveData): void {
