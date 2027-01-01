@@ -582,7 +582,7 @@ export class GameEngine {
   private highwayHills: HighwayHillItem[] = [];
   private subwayBuses: SubwayBusItem[] = [];
   private lastBusRoofId = -1;
-  private trailSamples: Array<{ x: number; y: number; z: number; tilt: number; t: number }> = [];
+  private trailSamples: Array<{ x: number; y: number; z: number; tilt: number; rotX: number; rotY: number; rotZ: number; bodyY: number; t: number }> = [];
   private shadowTrailMesh: THREE.Mesh | null = null;
   private shadowTrailPos: Float32Array | null = null;
   private shadowTrailCol: Float32Array | null = null;
@@ -3015,7 +3015,7 @@ export class GameEngine {
   }
 
   private initShadowTrail(world: THREE.Group): void {
-    const maxPts = 180;
+    const maxPts = 96;
     const pos = new Float32Array(maxPts * 2 * 3);
     const col = new Float32Array(maxPts * 2 * 4);
     const indices: number[] = [];
@@ -3035,11 +3035,11 @@ export class GameEngine {
     this.shadowTrailColor.set(this.resolveCharacterTrailColor());
     this.holoScanTex = this.createHologramScanlineTexture();
 
-    // Subtle holographic energy wake connecting the trailing body holograms
+    // Visible short fading holographic streak behind Stackman
     const mat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.62,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -3048,35 +3048,8 @@ export class GameEngine {
     mesh.frustumCulled = false;
     world.add(mesh);
 
-    // Upright 3D Body Hologram afterimages matching active bodyType (classic / bubble / stickman / mech)!
-    const bt = this.resolvedGear?.bodyType ?? 'classic';
-    const headGeo =
-      bt === 'mech'
-        ? new THREE.BoxGeometry(0.54, 0.54, 0.44)
-        : new THREE.SphereGeometry(bt === 'bubble' ? 0.35 : 0.31, 14, 12);
-    if (bt === 'classic') headGeo.scale(1.0, 1.0, 0.74);
-    const torsoGeo =
-      bt === 'bubble'
-        ? new THREE.SphereGeometry(0.44, 14, 12)
-        : bt === 'stickman'
-          ? new THREE.CylinderGeometry(0.12, 0.11, 0.64, 10)
-          : bt === 'mech'
-            ? new THREE.BoxGeometry(0.68, 0.66, 0.32)
-            : new THREE.BoxGeometry(0.60, 0.66, 0.24);
-    const armGeo =
-      bt === 'bubble'
-        ? new THREE.CapsuleGeometry(0.12, 0.34, 4, 8)
-        : bt === 'stickman'
-          ? new THREE.CylinderGeometry(0.045, 0.045, 0.54, 8)
-          : new THREE.CapsuleGeometry(0.085, 0.44, 4, 8);
-    const legGeo =
-      bt === 'bubble'
-        ? new THREE.CapsuleGeometry(0.14, 0.36, 4, 8)
-        : bt === 'stickman'
-          ? new THREE.CylinderGeometry(0.052, 0.048, 0.62, 8)
-          : new THREE.BoxGeometry(0.22, 0.64, 0.22);
-
-    const ghostCount = this.isMobileDevice ? 9 : 12;
+    // Direct 3D Shadow Copies cloned straight from playerRig.bodyRoot (exact body, suit, head, shades & gear!)
+    const ghostCount = this.isMobileDevice ? 4 : 6;
     this.shadowTrailGhosts = [];
     for (let i = 0; i < ghostCount; i++) {
       const gMat = new THREE.MeshBasicMaterial({
@@ -3087,39 +3060,30 @@ export class GameEngine {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const bodyGrp = new THREE.Group();
-      const head = new THREE.Mesh(headGeo, gMat);
-      head.position.set(0, 1.62, 0);
-      bodyGrp.add(head);
 
-      const torso = new THREE.Mesh(torsoGeo, gMat);
-      torso.position.set(0, 1.02, 0);
-      bodyGrp.add(torso);
+      const wrapper = new THREE.Group();
+      if (this.playerRig?.bodyRoot) {
+        const clone = this.playerRig.bodyRoot.clone(true);
+        const toRemove: THREE.Object3D[] = [];
+        clone.traverse((obj) => {
+          if (obj instanceof THREE.Light || obj instanceof THREE.Points || obj instanceof THREE.Sprite) {
+            toRemove.push(obj);
+          } else if (obj instanceof THREE.Mesh) {
+            obj.material = gMat;
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+          }
+        });
+        for (const rm of toRemove) {
+          rm.parent?.remove(rm);
+        }
+        wrapper.add(clone);
+      }
 
-      const lArm = new THREE.Mesh(armGeo, gMat);
-      lArm.position.set(-0.42, 1.02, 0);
-      lArm.rotation.z = 0.14;
-      bodyGrp.add(lArm);
-
-      const rArm = new THREE.Mesh(armGeo, gMat);
-      rArm.position.set(0.42, 1.02, 0);
-      rArm.rotation.z = -0.14;
-      bodyGrp.add(rArm);
-
-      const lLeg = new THREE.Mesh(legGeo, gMat);
-      lLeg.position.set(-0.16, 0.36, 0.06);
-      lLeg.rotation.x = 0.18;
-      bodyGrp.add(lLeg);
-
-      const rLeg = new THREE.Mesh(legGeo, gMat);
-      rLeg.position.set(0.16, 0.36, -0.06);
-      rLeg.rotation.x = -0.18;
-      bodyGrp.add(rLeg);
-
-      bodyGrp.visible = false;
-      bodyGrp.frustumCulled = false;
-      world.add(bodyGrp);
-      this.shadowTrailGhosts.push({ group: bodyGrp, mat: gMat });
+      wrapper.visible = false;
+      wrapper.frustumCulled = false;
+      world.add(wrapper);
+      this.shadowTrailGhosts.push({ group: wrapper, mat: gMat });
     }
 
     this.shadowTrailMesh = mesh;
@@ -3131,30 +3095,33 @@ export class GameEngine {
   private updateShadowTrail(): void {
     if (!this.shadowTrailMesh || !this.shadowTrailPos || !this.shadowTrailCol) return;
     const now = this.worldTime;
-    const maxPts = 180;
-    const trailDuration = 3.0; // Full 3-second trailing body hologram!
+    const maxPts = 96;
+    const trailDuration = 0.65; // Crisp, visible short streak that fades smoothly!
 
     if (this.holoScanTex) {
-      this.holoScanTex.offset.y = (now * 1.6) % 1;
+      this.holoScanTex.offset.y = (now * 2.2) % 1;
     }
 
-    // Record exact 3D body position along Stackman's run, jump, hill, bus & wall-run path
+    const br = this.playerRig?.bodyRoot;
     const last = this.trailSamples[this.trailSamples.length - 1];
     if (
       !last ||
-      now - last.t >= 0.018 ||
-      Math.hypot(this.px - last.x, this.py - last.y, this.pz - last.z) >= 0.38
+      now - last.t >= 0.012 ||
+      Math.hypot(this.px - last.x, this.py - last.y, this.pz - last.z) >= 0.25
     ) {
       this.trailSamples.push({
         x: this.px,
         y: this.py,
         z: this.pz,
         tilt: this.wallRunTilt,
+        rotX: br ? br.rotation.x : 0,
+        rotY: br ? br.rotation.y : 0,
+        rotZ: br ? br.rotation.z : 0,
+        bodyY: br ? br.position.y : 0.9,
         t: now,
       });
     }
 
-    // Prune samples older than 3.0 seconds
     while (this.trailSamples.length > 0 && now - this.trailSamples[0].t > trailDuration) {
       this.trailSamples.shift();
     }
@@ -3176,31 +3143,31 @@ export class GameEngine {
     const g = this.shadowTrailColor.g;
     const b = this.shadowTrailColor.b;
 
-    // Soft upright holographic energy wake connecting the trailing body silhouettes
+    // Short, bright fading energy streak connecting the direct shadow copies
     for (let i = 0; i < n; i++) {
       const s = this.trailSamples[i];
       const age = clamp((now - s.t) / trailDuration, 0, 1);
       const life = 1 - age;
-      const alpha = life * life * 0.45;
+      const alpha = life * life * 0.72;
       const upX = -Math.sin(s.tilt);
       const upY = Math.cos(s.tilt);
-      const lowH = 0.25 + age * 0.45;
-      const highH = 1.72 - age * 0.55;
+      const lowH = 0.22 + age * 0.52;
+      const highH = 1.78 - age * 0.62;
 
       const v0 = i * 2;
       const v1 = v0 + 1;
       pos[v0 * 3] = s.x + upX * lowH;
       pos[v0 * 3 + 1] = s.y + upY * lowH;
-      pos[v0 * 3 + 2] = s.z + 0.16;
+      pos[v0 * 3 + 2] = s.z + 0.14;
 
       pos[v1 * 3] = s.x + upX * highH;
       pos[v1 * 3 + 1] = s.y + upY * highH;
-      pos[v1 * 3 + 2] = s.z + 0.16;
+      pos[v1 * 3 + 2] = s.z + 0.14;
 
       col[v0 * 4] = r;
       col[v0 * 4 + 1] = g;
       col[v0 * 4 + 2] = b;
-      col[v0 * 4 + 3] = alpha * 0.45;
+      col[v0 * 4 + 3] = alpha * 0.5;
 
       col[v1 * 4] = r;
       col[v1 * 4 + 1] = g;
@@ -3212,7 +3179,7 @@ export class GameEngine {
     (geo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
     geo.setDrawRange(0, (n - 1) * 6);
 
-    // Position the upright 3D Stackman Body Holograms along the 3.0s path
+    // Position the direct shadow-copy clones tightly along the 0.65s short streak, fading smoothly!
     const ghostCount = this.shadowTrailGhosts.length;
     for (let gi = 0; gi < ghostCount; gi++) {
       const gh = this.shadowTrailGhosts[gi];
@@ -3231,12 +3198,13 @@ export class GameEngine {
       }
       const life = clamp(1 - targetAge / trailDuration, 0, 1);
       gh.group.visible = true;
-      gh.group.position.set(best.x, best.y, best.z + 0.15);
-      gh.group.rotation.set(0, 0, best.tilt);
-      const sc = 0.78 + 0.24 * life;
-      gh.group.scale.setScalar(sc);
-      const flicker = 0.9 + 0.1 * Math.sin(now * 22 + gi * 1.7);
-      gh.mat.opacity = life * life * 0.58 * flicker;
+      gh.group.position.set(best.x, best.y, best.z + 0.12);
+      const cloneChild = gh.group.children[0];
+      if (cloneChild) {
+        cloneChild.position.y = best.bodyY;
+        cloneChild.rotation.set(best.rotX, best.rotY, best.rotZ);
+      }
+      gh.mat.opacity = life * life * 0.64;
     }
   }
 

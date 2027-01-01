@@ -5897,28 +5897,23 @@ button {
 }
 
 .avatar-body-types {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.avatar-body-types::-webkit-scrollbar {
-  display: none;
 }
 .avatar-body-btn {
-  flex: 1 0 auto;
-  padding: 5px 9px;
+  padding: 6px 4px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #e2e8f0;
   font-family: var(--font-display);
-  font-size: 0.7rem;
+  font-size: 0.66rem;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   cursor: pointer;
   white-space: nowrap;
+  text-align: center;
 }
 .avatar-body-btn.active {
   background: linear-gradient(135deg, #00f5ff 0%, #3b82f6 100%);
