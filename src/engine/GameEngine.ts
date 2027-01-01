@@ -1043,11 +1043,12 @@ export class GameEngine {
     if (this.phase !== 'racing' && this.phase !== 'snatch_zone') return;
     if (this.grindingRamp || this.activeWallRun || this.bailTimer > 0) return;
 
-    // Subway Surfers Fast Air-Drop Slam -> Chains immediately into a Duck-Roll / Board-Slide on landing!
+    // Subway Surfers Fast Air-Drop Slam -> Keeps full forward momentum & chains immediately into Duck-Roll / Slide on landing!
     if (this.airborne) {
       if (this.boardActive && this.specialBoardType === 'jet') return;
-      this.vy = Math.min(this.vy, -38);
+      this.vy = Math.min(this.vy, -42);
       this.pendingAirRoll = true;
+      this.slowMoTimer = 0;
       this.activeTrick = null;
       this.comboBuffer = [];
       this.comboBufferTimer = 0;
@@ -1740,12 +1741,8 @@ export class GameEngine {
     } else {
       this.lastSwipeDirV = 1;
       this.lastSwipeDirH = 0;
-      // Swipe DOWN: Forward Tuck-and-Roll on foot, Front/Back Low Slide on Surfboard, Backflip in air!
-      if (this.airborne) {
-        this.triggerTrickDir('D');
-      } else {
-        this.triggerDuckOrSlide();
-      }
+      // Swipe DOWN: Fast Air-Drop Slam in mid-air (keeping full momentum) -> Roll/Slide on ground!
+      this.triggerDuckOrSlide();
     }
 
     // Re-anchor origin so fluid multi-swipes (zig-zag or air combos) work in one continuous stroke!
@@ -1868,14 +1865,23 @@ export class GameEngine {
       }
     }
 
+    // ArrowDown / KeyS: Fast Air-Drop Slam in mid-air (keeping full momentum) OR Ground Duck-Roll / Low Slide!
+    if (
+      (this.phase === 'racing' || this.phase === 'snatch_zone') &&
+      (code === 'ArrowDown' || code === 'KeyS')
+    ) {
+      if (this.grindingRamp) {
+        this.grindingRamp = null;
+        this.airborne = true;
+      }
+      this.triggerDuckOrSlide();
+      return;
+    }
+
     // Directional air-trick combos when airborne or grinding!
     if (this.airborne || this.grindingRamp) {
       if (code === 'ArrowUp' || code === 'KeyW') {
         this.triggerTrickDir('U');
-        return;
-      }
-      if (code === 'ArrowDown' || code === 'KeyS') {
-        this.triggerTrickDir('D');
         return;
       }
       if (this.grindingRamp && (code === 'ArrowLeft' || code === 'KeyA')) {
@@ -1886,13 +1892,6 @@ export class GameEngine {
         this.triggerTrickDir('R');
         return;
       }
-    } else if (
-      (this.phase === 'racing' || this.phase === 'snatch_zone') &&
-      (code === 'ArrowDown' || code === 'KeyS')
-    ) {
-      // Ground Duck-Roll (on foot) or Front/Back Low Slide (on board)!
-      this.triggerDuckOrSlide();
-      return;
     }
 
     // Instant shortcut tricks & taunts + E for Rival Snatch / Wave
@@ -4211,7 +4210,7 @@ export class GameEngine {
 
     if (!this.activeWallRun) {
       const isJet = this.boardActive && this.specialBoardType === 'jet';
-      const isGlide = this.boardActive && this.specialBoardType === 'glide';
+      const isGlide = this.boardActive && this.specialBoardType === 'glide' && !this.pendingAirRoll;
       const snapSpd = this.airborne ? 21.5 : 24.0;
       const targetXNow = this.px;
 
