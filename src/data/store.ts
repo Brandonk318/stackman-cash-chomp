@@ -200,14 +200,34 @@ export class GameStore {
         ownedJackets: mergeUnique(defaults.ownedJackets, parsed.ownedJackets),
         ownedBoards: mergeUnique(defaults.ownedBoards, parsed.ownedBoards),
         ownedCrews: mergeUnique(defaults.ownedCrews, parsed.ownedCrews),
-        equipped: {
-          crewId: parsed.equipped?.crewId ?? defaults.equipped.crewId,
-          bodyColorId: parsed.equipped?.bodyColorId ?? defaults.equipped.bodyColorId,
-          hairId: parsed.equipped?.hairId ?? defaults.equipped.hairId,
-          shadesId: parsed.equipped?.shadesId ?? defaults.equipped.shadesId,
-          jacketId: parsed.equipped?.jacketId ?? defaults.equipped.jacketId,
-          boardId: parsed.equipped?.boardId ?? defaults.equipped.boardId,
-        },
+        equipped: (() => {
+          const resetKey = 'stackman_all_white_v2';
+          if (!storage.getItem(resetKey)) {
+            try {
+              storage.setItem(resetKey, '1');
+            } catch {
+              // ignore storage quota errors
+            }
+            return {
+              crewId: defaults.equipped.crewId,
+              bodyColorId: defaults.equipped.bodyColorId,
+              hairId: parsed.equipped?.hairId ?? defaults.equipped.hairId,
+              shadesId: parsed.equipped?.shadesId ?? defaults.equipped.shadesId,
+              jacketId: defaults.equipped.jacketId,
+              boardId: parsed.equipped?.boardId ?? defaults.equipped.boardId,
+            };
+          }
+          return {
+            crewId: parsed.equipped?.crewId ?? defaults.equipped.crewId,
+            bodyColorId: parsed.equipped?.bodyColorId ?? defaults.equipped.bodyColorId,
+            hairId: parsed.equipped?.hairId ?? defaults.equipped.hairId,
+            shadesId: parsed.equipped?.shadesId ?? defaults.equipped.shadesId,
+            jacketId: parsed.equipped?.jacketId ?? defaults.equipped.jacketId,
+            boardId: parsed.equipped?.boardId ?? defaults.equipped.boardId,
+            customSuitColor: parsed.equipped?.customSuitColor,
+            customBodyColor: parsed.equipped?.customBodyColor,
+          };
+        })(),
         records:
           parsed.records && typeof parsed.records === 'object' ? { ...parsed.records } : {},
         settings: {
