@@ -12,6 +12,7 @@ import type {
   HeldTrackItem,
   HudSnapshot,
   ReplayFrame,
+  LandmarkStyle,
   RouteStop,
   RunResult,
   SavedReplay,
@@ -32,6 +33,7 @@ import {
   createSpecialPrizeMesh,
   createWallRunBuildingMesh,
   createZoneBannerGantryMesh,
+  type WallRunStyle,
 } from './coursePieces';
 import { LivingWorld } from './livingWorld';
 import {
@@ -580,6 +582,11 @@ export class GameEngine {
   private highwayHills: HighwayHillItem[] = [];
   private subwayBuses: SubwayBusItem[] = [];
   private lastBusRoofId = -1;
+  private trailSamples: Array<{ x: number; y: number; z: number; tilt: number; t: number }> = [];
+  private shadowTrailMesh: THREE.Mesh | null = null;
+  private shadowTrailPos: Float32Array | null = null;
+  private shadowTrailCol: Float32Array | null = null;
+  private readonly shadowTrailColor = new THREE.Color('#f8fafc');
   private sceneryPool: SceneryCluster[] = [];
   private lampPool: StreetLampPair[] = [];
   private checkpointZs: number[] = [];
@@ -2195,10 +2202,25 @@ export class GameEngine {
     const countPerSide = 8;
     const spacing = 48;
 
+    const diverseStyles: LandmarkStyle[] = [
+      stop.theme.landmarkStyle,
+      'skyscrapers',
+      'desert_mesa',
+      'palm_beach',
+      'pine_mountains',
+      'neon_bridge',
+      'aztec_plaza',
+      'snow_peaks',
+      'canyon',
+    ];
     for (let i = 0; i < countPerSide; i++) {
       for (const side of [-1, 1] as const) {
+        const chosenStyle =
+          i % 2 === 0
+            ? stop.theme.landmarkStyle
+            : diverseStyles[(i * 2 + (side > 0 ? 1 : 0)) % diverseStyles.length];
         const mesh = createLandmarkScenery(
-          stop.theme.landmarkStyle,
+          chosenStyle,
           stop.theme.neonPrimary,
           stop.theme.neonSecondary,
           side
@@ -2446,17 +2468,21 @@ export class GameEngine {
       addRamp('huge_boost', 0, hrz);
     }
 
-    // 6 Towering WALL-RUN SKYSCRAPER BUILDINGS (run sideways up & across vertical neon building facades!)
-    const wallSpecs: Array<{ frac: number; side: -1 | 1 }> = [
-      { frac: 0.055, side: 1 },
-      { frac: 0.21, side: -1 },
-      { frac: 0.37, side: 1 },
-      { frac: 0.55, side: -1 },
-      { frac: 0.73, side: 1 },
-      { frac: 0.87, side: -1 },
+    // 10 Diverse WALL-RUN WALLS (cyber glass, graffiti brick, canyon rock, neon billboard, crystal ice!)
+    const wallSpecs: Array<{ frac: number; side: -1 | 1; len: number; style: WallRunStyle }> = [
+      { frac: 0.04, side: 1, len: 96, style: 'cyber_glass' },
+      { frac: 0.13, side: -1, len: 108, style: 'graffiti_brick' },
+      { frac: 0.22, side: 1, len: 112, style: 'neon_billboard' },
+      { frac: 0.31, side: -1, len: 104, style: 'canyon_rock' },
+      { frac: 0.40, side: 1, len: 114, style: 'crystal_ice' },
+      { frac: 0.49, side: -1, len: 100, style: 'graffiti_brick' },
+      { frac: 0.59, side: 1, len: 116, style: 'cyber_glass' },
+      { frac: 0.69, side: -1, len: 108, style: 'canyon_rock' },
+      { frac: 0.78, side: 1, len: 110, style: 'neon_billboard' },
+      { frac: 0.90, side: -1, len: 114, style: 'crystal_ice' },
     ];
     for (const ws of wallSpecs) {
-      const wbLen = 114;
+      const wbLen = ws.len;
       const centerZ = -Math.round(this.courseLength * ws.frac);
       const startZ = centerZ + wbLen * 0.5;
       const endZ = centerZ - wbLen * 0.5;
@@ -2464,7 +2490,8 @@ export class GameEngine {
         ws.side,
         wbLen,
         stop.theme.neonPrimary,
-        stop.theme.neonSecondary
+        stop.theme.neonSecondary,
+        ws.style
       );
       wbMesh.position.set(0, 0, centerZ);
       world.add(wbMesh);
@@ -2952,7 +2979,127 @@ export class GameEngine {
     }
   }
 
+  private initShadowTrail(world: THREE.Group): void {
+    const maxPts = 220;
+    const pos = new Float32Array(maxPts * 2 * 3);
+    const col = new Float32Array(maxPts * 2 * 4);
+    const indices: number[] = [];
+    for (let i = 0; i < maxPts - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, c, b, b, c, d);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
+    geo.setIndex(indices);
+    geo.setDrawRange(0, 0);
+
+    // Match Pegman's suit color for a crisp same-color translucent shadow tail!
+    const suitHex = this.resolvedGear?.jacket.primaryColor || '#f8fafc';
+    this.shadowTrailColor.set(suitHex);
+
+    const mat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    world.add(mesh);
+
+    this.shadowTrailMesh = mesh;
+    this.shadowTrailPos = pos;
+    this.shadowTrailCol = col;
+    this.trailSamples = [];
+  }
+
+  private updateShadowTrail(): void {
+    if (!this.shadowTrailMesh || !this.shadowTrailPos || !this.shadowTrailCol) return;
+    const now = this.worldTime;
+    const maxPts = 220;
+    const trailDuration = 3.0; // Full 3-second shadow trail tail!
+
+    // Record new sample along Pegman's run path
+    const last = this.trailSamples[this.trailSamples.length - 1];
+    if (
+      !last ||
+      now - last.t >= 0.015 ||
+      Math.hypot(this.px - last.x, this.py - last.y, this.pz - last.z) >= 0.35
+    ) {
+      this.trailSamples.push({
+        x: this.px,
+        y: this.py,
+        z: this.pz,
+        tilt: this.wallRunTilt,
+        t: now,
+      });
+    }
+
+    // Prune samples older than 3.0 seconds
+    while (this.trailSamples.length > 0 && now - this.trailSamples[0].t > trailDuration) {
+      this.trailSamples.shift();
+    }
+    while (this.trailSamples.length > maxPts) {
+      this.trailSamples.shift();
+    }
+
+    const n = this.trailSamples.length;
+    const geo = this.shadowTrailMesh.geometry;
+    if (n < 2) {
+      geo.setDrawRange(0, 0);
+      return;
+    }
+
+    const pos = this.shadowTrailPos;
+    const col = this.shadowTrailCol;
+    const r = this.shadowTrailColor.r;
+    const g = this.shadowTrailColor.g;
+    const b = this.shadowTrailColor.b;
+
+    for (let i = 0; i < n; i++) {
+      const s = this.trailSamples[i];
+      const age = clamp((now - s.t) / trailDuration, 0, 1);
+      const life = 1 - age; // 1 right behind Pegman -> 0 at 3.0s tail end
+      const alpha = life * life * 0.78;
+      // Vertical silhouette ribbon tilted with wallRunTilt, tapering smoothly toward tail tip
+      const upX = -Math.sin(s.tilt);
+      const upY = Math.cos(s.tilt);
+      const lowH = 0.18 + age * 0.55;
+      const highH = 1.85 - age * 0.65;
+
+      const v0 = i * 2;
+      const v1 = v0 + 1;
+      pos[v0 * 3] = s.x + upX * lowH;
+      pos[v0 * 3 + 1] = s.y + upY * lowH;
+      pos[v0 * 3 + 2] = s.z + 0.18;
+
+      pos[v1 * 3] = s.x + upX * highH;
+      pos[v1 * 3 + 1] = s.y + upY * highH;
+      pos[v1 * 3 + 2] = s.z + 0.18;
+
+      col[v0 * 4] = r;
+      col[v0 * 4 + 1] = g;
+      col[v0 * 4 + 2] = b;
+      col[v0 * 4 + 3] = alpha * 0.55;
+
+      col[v1 * 4] = r;
+      col[v1 * 4 + 1] = g;
+      col[v1 * 4 + 2] = b;
+      col[v1 * 4 + 3] = alpha;
+    }
+
+    (geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (geo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+    geo.setDrawRange(0, (n - 1) * 6);
+  }
+
   private initParticlesAndFx(world: THREE.Group): void {
+    this.initShadowTrail(world);
     // 1. Pooled InstancedMesh 3D Particles
     const geo = new THREE.OctahedronGeometry(0.13, 0);
     const mat = new THREE.MeshBasicMaterial({
@@ -3101,6 +3248,10 @@ export class GameEngine {
     this.highwayHills = [];
     this.subwayBuses = [];
     this.lastBusRoofId = -1;
+    this.trailSamples = [];
+    this.shadowTrailMesh = null;
+    this.shadowTrailPos = null;
+    this.shadowTrailCol = null;
     this.rivals = [];
     this.sceneryPool = [];
     this.lampPool = [];
@@ -3687,7 +3838,7 @@ export class GameEngine {
       const entryFrac = clamp((wb.startZ - this.pz) / 18, 0, 1);
       const targetWallX = wb.side * (4.2 + entryFrac * 2.65);
       const targetWallY = Math.pow(entryFrac, 1.28) * 5.35;
-      const targetTilt = -wb.side * 1.16 * entryFrac;
+      const targetTilt = wb.side * 1.28 * entryFrac;
 
       this.px = lerp(this.px, targetWallX, clamp(simDt * 16, 0, 1));
       this.py = lerp(this.py, targetWallY, clamp(simDt * 16, 0, 1));
@@ -4154,7 +4305,8 @@ export class GameEngine {
       wallTilt: this.wallRunTilt,
     });
 
-    // 9. Environment Follow, Particles & Dynamic Camera
+    // 9. Environment Follow, 3-Second Same-Color Shadow Trail, Particles & Dynamic Camera
+    this.updateShadowTrail();
     this.updateEnvironmentFollow(this.pz, simDt);
     this.updateParticles(simDt);
     this.updateCameraRun(realDt);
@@ -5815,7 +5967,7 @@ export class GameEngine {
     }
 
     // Stylish subtle camera bank roll during sideways Skyscraper Wall-Runs!
-    const camRoll = -this.wallRunTilt * 0.22;
+    const camRoll = this.wallRunTilt * 0.16;
     this.camera.up.set(Math.sin(camRoll), Math.cos(camRoll), 0);
     this.camera.position.set(this.camPos.x + shakeX, this.camPos.y + shakeY, this.camPos.z);
     this.camera.lookAt(this.camLook);

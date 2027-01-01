@@ -2353,35 +2353,165 @@ function createWallRunSignTexture(side: -1 | 1, accentHex: string): THREE.Canvas
  * complete with a curved quarter-pipe climb ramp at entry (+length/2), vertical neon glass
  * wall-run track, glowing "WALL-RUN BUILDING!" sign, and rooftop launch ramp at exit (-length/2)!
  */
+export type WallRunStyle =
+  | 'cyber_glass'
+  | 'graffiti_brick'
+  | 'canyon_rock'
+  | 'neon_billboard'
+  | 'crystal_ice';
+
+const styleFacadeTexCache = new Map<string, THREE.CanvasTexture>();
+
+function getStyledWallFacadeTexture(
+  style: WallRunStyle,
+  neonPrimary: string,
+  neonSecondary: string
+): THREE.CanvasTexture {
+  if (style === 'cyber_glass') return getWallRunFacadeTexture(neonPrimary, neonSecondary);
+  const key = `${style}_${neonPrimary}_${neonSecondary}`;
+  const cached = styleFacadeTexCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    if (style === 'graffiti_brick') {
+      ctx.fillStyle = '#3b1d18';
+      ctx.fillRect(0, 0, 512, 256);
+      // Brick courses
+      ctx.strokeStyle = '#1f0d0a';
+      ctx.lineWidth = 2;
+      for (let y = 0; y < 256; y += 16) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(512, y);
+        ctx.stroke();
+        const off = (y / 16) % 2 === 0 ? 0 : 18;
+        for (let x = off; x < 512; x += 36) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y + 16);
+          ctx.stroke();
+        }
+      }
+      // Vibrant street-art graffiti mural
+      const g = ctx.createLinearGradient(40, 60, 470, 200);
+      g.addColorStop(0, '#ff2a85');
+      g.addColorStop(0.5, '#ffd426');
+      g.addColorStop(1, '#00f5ff');
+      ctx.fillStyle = g;
+      ctx.font = '900 72px Impact, Arial Black, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = '#09090b';
+      ctx.lineWidth = 10;
+      ctx.strokeText('STACKMAN', 256, 132);
+      ctx.fillText('STACKMAN', 256, 132);
+      ctx.fillStyle = '#39ff14';
+      ctx.font = '900 28px Arial Black, sans-serif';
+      ctx.fillText('★ WALL RUN ★', 256, 198);
+    } else if (style === 'canyon_rock') {
+      const g = ctx.createLinearGradient(0, 0, 0, 256);
+      g.addColorStop(0, '#c2410c');
+      g.addColorStop(0.45, '#9a3412');
+      g.addColorStop(0.8, '#7c2d12');
+      g.addColorStop(1, '#431407');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 256);
+      // Horizontal canyon sandstone strata
+      for (let i = 0; i < 14; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 200, 120, 0.22)' : 'rgba(40, 12, 4, 0.28)';
+        ctx.fillRect(0, i * 18, 512, 7 + (i % 3) * 3);
+      }
+      ctx.fillStyle = '#ffb703';
+      ctx.fillRect(0, 122, 512, 8);
+    } else if (style === 'neon_billboard') {
+      ctx.fillStyle = '#09051a';
+      ctx.fillRect(0, 0, 512, 256);
+      ctx.strokeStyle = neonPrimary || '#00f5ff';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(10, 10, 492, 236);
+      // Glowing arcade LED blocks
+      for (let i = 0; i < 8; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 31, 143, 0.35)' : 'rgba(0, 245, 255, 0.35)';
+        ctx.fillRect(24 + i * 58, 28, 46, 200);
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 54px Impact, Arial Black, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('TURBO RUN', 256, 128);
+    } else {
+      // crystal_ice
+      const g = ctx.createLinearGradient(0, 0, 512, 256);
+      g.addColorStop(0, '#0c4a6e');
+      g.addColorStop(0.5, '#0891b2');
+      g.addColorStop(1, '#312e81');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 256);
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 12; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * 48, 0);
+        ctx.lineTo(i * 48 + 32, 128);
+        ctx.lineTo(i * 48 - 14, 256);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#7cffc4';
+      ctx.fillRect(0, 118, 512, 6);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(3, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  styleFacadeTexCache.set(key, tex);
+  return tex;
+}
+
 export function createWallRunBuildingMesh(
   side: -1 | 1,
   length: number,
   neonPrimary: string,
-  neonSecondary: string
+  neonSecondary: string,
+  style: WallRunStyle = 'cyber_glass'
 ): THREE.Group {
   const group = new THREE.Group();
   const halfLen = length * 0.5;
   const wallX = side * 7.6;
-  const wallHeight = 14.5;
+  const wallHeight = style === 'canyon_rock' ? 12.8 : style === 'graffiti_brick' ? 11.8 : 14.5;
   const buildingDepth = 9.0;
 
-  const pCol = new THREE.Color(neonPrimary);
+  const styleColors: Record<WallRunStyle, { body: number; trim: string; emissiveInt: number }> = {
+    cyber_glass: { body: 0x0b1228, trim: neonPrimary, emissiveInt: 0.36 },
+    graffiti_brick: { body: 0x2b1512, trim: '#ff2a85', emissiveInt: 0.42 },
+    canyon_rock: { body: 0x5c2410, trim: '#ff9a3c', emissiveInt: 0.32 },
+    neon_billboard: { body: 0x100826, trim: neonSecondary, emissiveInt: 0.55 },
+    crystal_ice: { body: 0x0a2540, trim: '#7cffc4', emissiveInt: 0.48 },
+  };
+  const sc = styleColors[style];
+
+  const pCol = new THREE.Color(sc.trim);
   const sCol = new THREE.Color(neonSecondary);
 
-  const facadeTex = getWallRunFacadeTexture(neonPrimary, neonSecondary);
+  const facadeTex = getStyledWallFacadeTexture(style, neonPrimary, neonSecondary);
   const facadeMat = new THREE.MeshStandardMaterial({
     map: facadeTex,
-    roughness: 0.28,
-    metalness: 0.35,
+    roughness: style === 'canyon_rock' || style === 'graffiti_brick' ? 0.65 : 0.28,
+    metalness: style === 'crystal_ice' ? 0.6 : 0.35,
     emissive: pCol,
     emissiveMap: facadeTex,
-    emissiveIntensity: 0.36,
+    emissiveIntensity: sc.emissiveInt,
   });
 
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1228,
-    roughness: 0.45,
-    metalness: 0.55,
+    color: sc.body,
+    roughness: style === 'canyon_rock' ? 0.85 : 0.45,
+    metalness: style === 'canyon_rock' ? 0.15 : 0.55,
   });
 
   const neonTrimMat = new THREE.MeshStandardMaterial({
@@ -2398,7 +2528,7 @@ export function createWallRunBuildingMesh(
     roughness: 0.2,
   });
 
-  // 1. Main Towering Skyscraper Volume
+  // 1. Main Towering Wall Volume
   const mainBody = new THREE.Mesh(
     new THREE.BoxGeometry(buildingDepth, wallHeight, length - 12),
     bodyMat
@@ -2406,7 +2536,7 @@ export function createWallRunBuildingMesh(
   mainBody.position.set(wallX + side * (buildingDepth * 0.5), wallHeight * 0.5, 0);
   group.add(mainBody);
 
-  // Inner highway-facing Wall-Run Glass Facade
+  // Inner highway-facing Wall-Run Facade
   const facadePlane = new THREE.Mesh(
     new THREE.PlaneGeometry(length - 12, wallHeight),
     facadeMat
@@ -2415,17 +2545,17 @@ export function createWallRunBuildingMesh(
   facadePlane.rotation.y = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
   group.add(facadePlane);
 
-  // Glowing roof edge neon cornice & upper skyscraper spire accents
+  // Glowing roof edge neon cornice
   const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, length - 10), neonTrimMat);
   roofTrim.position.set(wallX, wallHeight + 0.1, 0);
   group.add(roofTrim);
 
-  // Illuminated horizontal running rail guide along the building wall at y = 5.4
+  // Illuminated horizontal running rail guide along the building wall at y = 5.2
   const wallRail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, length - 14), goldTrimMat);
   wallRail.position.set(wallX - side * 0.22, 5.2, 0);
   group.add(wallRail);
 
-  // 2. Curved Quarter-Pipe Entry Climb Ramp (sweeps player from road y=0 up onto the wall y=5.2!)
+  // 2. Curved Quarter-Pipe Entry Climb Ramp (sweeps outer edge UP onto the wall!)
   const rampSegs = 6;
   const entryLen = 18;
   for (let i = 0; i < rampSegs; i++) {
@@ -2436,7 +2566,8 @@ export function createWallRunBuildingMesh(
     const segZ = halfLen - tm * entryLen;
     const segY = Math.pow(tm, 1.35) * 5.0;
     const segX = side * (4.6 + tm * 2.8);
-    const bankAngle = -side * tm * 1.18;
+    // Positive Z rotation for +X (right) wall lifts outer edge UP & points surface normal inward toward road!
+    const bankAngle = side * tm * 1.18;
 
     const seg = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 0.22, segLen),
@@ -2447,8 +2578,8 @@ export function createWallRunBuildingMesh(
     group.add(seg);
   }
 
-  // 3. Overhead Glowing "WALL-RUN BUILDING!" Entry Billboard Sign
-  const signTex = createWallRunSignTexture(side, neonPrimary);
+  // 3. Overhead Glowing "WALL-RUN!" Entry Billboard Sign
+  const signTex = createWallRunSignTexture(side, sc.trim);
   const signMat = new THREE.MeshBasicMaterial({ map: signTex });
   const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 1.85), signMat);
   signMesh.position.set(side * 5.6, 5.6, halfLen + 2);
@@ -2457,17 +2588,17 @@ export function createWallRunBuildingMesh(
   // 4. Rooftop Exit Launch Ramp curving back toward the highway at z = -halfLen!
   const exitRamp = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.28, 12), goldTrimMat);
   exitRamp.position.set(side * 6.4, 5.8, -halfLen + 4);
-  exitRamp.rotation.z = -side * 0.65;
+  exitRamp.rotation.z = side * 0.65;
   exitRamp.rotation.x = 0.22;
   group.add(exitRamp);
 
-  // Neon rooftop searchlight beacon at the skyscraper crown
+  // Rooftop crown accent
   const crownTower = new THREE.Mesh(
     new THREE.BoxGeometry(4.2, 4.5, 16),
     new THREE.MeshStandardMaterial({
-      color: 0x0d1736,
+      color: sc.body,
       emissive: sCol,
-      emissiveIntensity: 0.25,
+      emissiveIntensity: 0.28,
       roughness: 0.35,
     })
   );

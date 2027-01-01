@@ -10,22 +10,24 @@ interface SectionChordBar {
 
 interface MusicalSection {
   name: string;
+  vibe: 'kpop' | 'highway_classic';
   chords: SectionChordBar[];
   lead: Array<number | null>;
 }
 
-const BASE_BPM = 126;
+const BASE_BPM = 128;
 const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_SEC = 0.12;
 const STEPS_PER_SECTION = 64; // 4 bars x 16 sixteenth notes
-const NUM_SECTIONS = 4;
-const TOTAL_STEPS = STEPS_PER_SECTION * NUM_SECTIONS; // 256 steps (4 distinct rotating sections)
+const NUM_SECTIONS = 6;
+const TOTAL_STEPS = STEPS_PER_SECTION * NUM_SECTIONS; // 384 steps (K-Pop x Highway Classics rotating mix)
 
 // 4 Distinct Catchy Rotating Arcade Soundtrack Sections (64 steps = 4 bars each)
 const MUSICAL_SECTIONS: MusicalSection[] = [
   // Section 0 — Neon Ignition Groove (Am -> F -> C -> G)
   {
-    name: 'Neon Ignition Groove',
+    name: 'Seoul Neon K-Pop Hook',
+    vibe: 'kpop',
     chords: [
       {
         bassLow: 33, // A1
@@ -71,7 +73,8 @@ const MUSICAL_SECTIONS: MusicalSection[] = [
 
   // Section 1 — Highway Hyper-Arp (F -> G -> Em -> Am)
   {
-    name: 'Highway Hyper-Arp',
+    name: 'Open-Road Highway Classic',
+    vibe: 'highway_classic',
     chords: [
       {
         bassLow: 29, // F1
@@ -117,7 +120,8 @@ const MUSICAL_SECTIONS: MusicalSection[] = [
 
   // Section 2 — Fiesta / Heist Funk Drop (Dm -> Bb -> C -> A7)
   {
-    name: 'Fiesta Heist Funk Drop',
+    name: 'K-Pop Candy Dance Break',
+    vibe: 'kpop',
     chords: [
       {
         bassLow: 38, // D2
@@ -163,7 +167,8 @@ const MUSICAL_SECTIONS: MusicalSection[] = [
 
   // Section 3 — Overdrive Chorus Anthem (Am -> C -> G -> F, +2 heroic key-lift in overdrive / bonus!)
   {
-    name: 'Overdrive Chorus Anthem',
+    name: 'Route 66 Overdrive Classic',
+    vibe: 'highway_classic',
     chords: [
       {
         bassLow: 33, // A1
@@ -204,6 +209,42 @@ const MUSICAL_SECTIONS: MusicalSection[] = [
       86, null, 83, null, 79, null, 83, 86, null, 88, 86, 83, 86, null, 83, 79,
       // Bar 3 (F)
       81, null, 84, 86, 88, null, 84, 81, 79, null, 81, 84, 88, null, 91, 88,
+    ],
+  },
+  // Section 4 — K-Pop Starlight Chorus (Fmaj7 -> G6 -> Em7 -> Am7)
+  {
+    name: 'K-Pop Starlight Chorus',
+    vibe: 'kpop',
+    chords: [
+      { bassLow: 29, bassHigh: 41, bassFifth: 36, arp: [65, 69, 72, 76, 81, 76, 72, 69], stab: [65, 69, 72, 76] },
+      { bassLow: 31, bassHigh: 43, bassFifth: 38, arp: [67, 71, 74, 76, 79, 76, 74, 71], stab: [67, 71, 74, 76] },
+      { bassLow: 28, bassHigh: 40, bassFifth: 35, arp: [64, 67, 71, 74, 79, 74, 71, 67], stab: [64, 67, 71, 74] },
+      { bassLow: 33, bassHigh: 45, bassFifth: 40, arp: [69, 72, 76, 79, 84, 79, 76, 72], stab: [69, 72, 76, 79] },
+    ],
+    lead: [
+      // Bouncy K-Pop chorus hook with catchy syncopation
+      81, null, 81, 84, null, 88, null, 84, 81, null, 79, 81, null, 84, 81, null,
+      83, null, 83, 86, null, 88, null, 86, 83, null, 79, 83, null, 86, 83, null,
+      79, null, 83, 86, null, 88, 91, null, 88, null, 86, 83, null, 79, 76, null,
+      81, 84, null, 88, null, 91, 88, null, 84, null, 81, 84, 88, null, 93, 91,
+    ],
+  },
+  // Section 5 — Classic Highway Road-Trip Rock (E5 -> D5 -> A5 -> B5)
+  {
+    name: 'Classic Highway Rock Riff',
+    vibe: 'highway_classic',
+    chords: [
+      { bassLow: 28, bassHigh: 40, bassFifth: 35, arp: [52, 59, 64, 67, 71, 67, 64, 59], stab: [52, 59, 64, 68] },
+      { bassLow: 26, bassHigh: 38, bassFifth: 33, arp: [50, 57, 62, 66, 69, 66, 62, 57], stab: [50, 57, 62, 66] },
+      { bassLow: 33, bassHigh: 45, bassFifth: 40, arp: [57, 61, 64, 69, 73, 69, 64, 61], stab: [57, 61, 64, 69] },
+      { bassLow: 35, bassHigh: 47, bassFifth: 42, arp: [59, 63, 66, 71, 75, 71, 66, 63], stab: [59, 63, 66, 71] },
+    ],
+    lead: [
+      // Anthemic classic highway guitar riff
+      76, null, 76, null, 79, 80, 76, null, 71, null, 74, 76, null, 79, 76, null,
+      74, null, 74, null, 78, null, 74, null, 69, null, 71, 74, null, 78, 74, null,
+      81, null, 81, 80, 76, null, 73, null, 76, null, 80, 81, null, 83, 81, null,
+      83, null, 83, null, 86, 87, 83, null, 79, 80, 83, null, 88, null, 86, 83,
     ],
   },
 ];
@@ -684,8 +725,8 @@ export class AudioEngine {
     const isHighEnergy = mode === 'race' || mode === 'snatch';
     const isFillZone = isHighEnergy && stepInPhrase >= 60;
 
-    // Heroic +2 semitone key-lift in Section 3 (Overdrive Chorus Anthem) when progress >= 0.72 or on a Bonus Sidetrack!
-    const heroicLift = sectionIndex === 3 && (this.raceProgress >= 0.72 || this.inBonusRoute);
+    // Heroic +2 semitone key-lift on peak anthem sections when progress >= 0.72 or on a Bonus Sidetrack!
+    const heroicLift = (sectionIndex === 3 || sectionIndex === 4) && (this.raceProgress >= 0.72 || this.inBonusRoute);
     const transpose = heroicLift ? 2 : 0;
 
     // 1. Section-tailored Bassline (octave-slap, hyper-drive, syncopated funk, or overdrive + sub-bass)
@@ -702,7 +743,24 @@ export class AudioEngine {
     // 4. Drums, Funk Cowbell/Woodblock Percussion, & 4-Bar Transition Fills + Synth Risers
     this.scheduleDrums(time, stepDur, stepInPhrase, stepInBar, mode, sectionIndex, isFillZone);
 
-    // 5. Catchy Rotating Melodies (counter-melody, highway hook, brassy funk stabs, or twin-osc overdrive anthem)
+    // 4b. Genre Mashup Signature Layer: K-Pop Sparkle Pluck/Clap vs. Highway Classic Power-Chord Riff!
+    if (mode !== 'map') {
+      if (section.vibe === 'kpop') {
+        if (stepInBar === 4 || stepInBar === 12) {
+          this.scheduleKpopClap(time, isHighEnergy ? 0.22 : 0.14);
+        }
+        if (stepInBar === 3 || stepInBar === 11 || (isHighEnergy && stepInBar === 14)) {
+          const pluckMidi = chord.stab[stepInBar % chord.stab.length] + 12 + transpose;
+          this.scheduleKpopPluck(time, pluckMidi, stepDur * 1.4, isHighEnergy ? 0.15 : 0.09);
+        }
+      } else {
+        if (stepInBar === 0 || stepInBar === 6 || stepInBar === 12) {
+          this.scheduleHighwayPowerChord(time, chord.bassHigh + transpose, stepDur * 2.1, isHighEnergy ? 0.14 : 0.08);
+        }
+      }
+    }
+
+    // 5. Catchy Rotating Melodies (K-Pop synth hooks & classic highway guitar/arcade anthems)
     const leadMidi = section.lead[stepInPhrase];
     const comboExcited = time < this.leadBoostUntil || this.raceComboCount >= 3 || this.inBonusRoute;
     if (leadMidi !== null && mode !== 'map') {
@@ -714,6 +772,70 @@ export class AudioEngine {
         sectionIndex,
         comboExcited || heroicLift,
       );
+    }
+  }
+
+  private scheduleKpopClap(time: number, vol: number): void {
+    if (!this.ctx || !this.musicFilter || !this.noiseBuffer) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1650, time);
+    bp.Q.setValueAtTime(1.8, time);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(vol, time + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.11);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.musicFilter);
+    if (this.musicFxSend) g.connect(this.musicFxSend);
+    src.start(time);
+    src.stop(time + 0.12);
+  }
+
+  private scheduleKpopPluck(time: number, midi: number, dur: number, vol: number): void {
+    if (!this.ctx || !this.musicFilter) return;
+    const osc = this.ctx.createOscillator();
+    const filt = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(midiToFreq(midi), time);
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(4800, time);
+    filt.frequency.exponentialRampToValueAtTime(1200, time + dur);
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(vol, time + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+    osc.connect(filt);
+    filt.connect(g);
+    g.connect(this.musicFilter);
+    if (this.musicFxSend) g.connect(this.musicFxSend);
+    osc.start(time);
+    osc.stop(time + dur + 0.02);
+  }
+
+  private scheduleHighwayPowerChord(time: number, rootMidi: number, dur: number, vol: number): void {
+    if (!this.ctx || !this.musicFilter) return;
+    const notes = [rootMidi, rootMidi + 7, rootMidi + 12];
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(1150, time);
+    filt.Q.setValueAtTime(0.95, time);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(vol, time + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+    filt.connect(g);
+    g.connect(this.musicFilter);
+    for (const m of notes) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(midiToFreq(m), time);
+      osc.connect(filt);
+      osc.start(time);
+      osc.stop(time + dur + 0.02);
     }
   }
 
