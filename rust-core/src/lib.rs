@@ -3,7 +3,7 @@
 
 const MAX_TRAFFIC: usize = 32;
 const MAX_RIVALS: usize = 8;
-const MAX_COINS: usize = 512;
+const MAX_COINS: usize = 1024;
 
 // Static linear-memory buffers shared directly with JS Float32Array/Int32Array views (0 allocations/frame)
 // Player state: [px, vx, py, vy, landed_flag]
@@ -354,7 +354,7 @@ pub extern "C" fn step_rivals_ai(
     }
 }
 
-/// Fast compiled Rust coin magnet & pickup scan — returns count of collected coins in COIN_COLLECTED_OUT
+/// Fast compiled Rust coin magnet & swept anti-tunneling pickup scan — returns count of collected coins in COIN_COLLECTED_OUT
 #[no_mangle]
 pub extern "C" fn step_coins_magnet(
     count: i32,
@@ -362,12 +362,15 @@ pub extern "C" fn step_coins_magnet(
     px: f32,
     py: f32,
     pz: f32,
+    prev_pz: f32,
     magnet_r_sq: f32,
 ) -> i32 {
     let n = (count as usize).min(MAX_COINS);
     let mut collected_n: usize = 0;
-    let pull_t = clamp_f32(dt * 12.0, 0.0, 1.0);
+    let pull_t = clamp_f32(dt * 14.0, 0.0, 1.0);
     let target_y = py + 0.9;
+    let z_min = if pz < prev_pz { pz } else { prev_pz };
+    let z_max = if pz > prev_pz { pz } else { prev_pz };
 
     unsafe {
         for i in 0..n {
@@ -397,14 +400,22 @@ pub extern "C" fn step_coins_magnet(
                 COIN_BUF[b + 2] = cz;
             }
 
-            let ndx = px - cx;
-            let ndy = target_y - cy;
-            let ndz = pz - cz;
-            if ndx * ndx + ndy * ndy + ndz * ndz < 2.35 {
-                COIN_BUF[b + 3] = 0.0;
-                if collected_n < 64 {
-                    COIN_COLLECTED_OUT[collected_n] = i as i32;
-                    collected_n += 1;
+            let sdz = if cz > z_max {
+                cz - z_max
+            } else if cz < z_min {
+                cz - z_min
+            } else {
+                0.0
+            };
+            if sdz.abs() < 1.75 {
+                let ndx = px - cx;
+                let ndy = target_y - cy;
+                if ndx * ndx + ndy * ndy + sdz * sdz < 2.65 {
+                    COIN_BUF[b + 3] = 0.0;
+                    if collected_n < 64 {
+                        COIN_COLLECTED_OUT[collected_n] = i as i32;
+                        collected_n += 1;
+                    }
                 }
             }
         }

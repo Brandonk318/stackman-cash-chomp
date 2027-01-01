@@ -165,7 +165,7 @@ class NeonPegmanApp {
           <span>🗺️</span> <span class="tab-label-long">USA &amp; MEXICO</span> <span>MAP</span>
         </button>
         <button type="button" class="nav-tab" data-view="workshop">
-          <span>🔥</span> <span class="tab-label-long">STACKMAN</span> <span>WORKSHOP</span>
+          <span>🔥</span> <span class="tab-label-long">STACKMAN</span> <span>AVATAR STATION</span>
         </button>
         <button type="button" class="nav-tab" data-view="boards">
           <span>🏁</span> <span>RACE BOARDS</span>
@@ -686,7 +686,7 @@ class NeonPegmanApp {
           <div class="empty-state-card glass-panel">
             <div class="empty-state-icon">🎥</div>
             <h2 class="display-font">NO REPLAYS RECORDED YET</h2>
-            <p>Drop Pegman onto any US state or Mexican highway, pull off flaming-hair air tricks, and cross the finish line to unlock Slow-Mo Replays!</p>
+            <p>Drop Stackman onto any US state or Mexican highway, pull off flaming-hair air tricks, and cross the finish line to unlock Slow-Mo Replays!</p>
             <button type="button" class="btn-drop-pegman empty-state-cta" data-go-map>
               🗺️ GO TO USA &amp; MEXICO MAP
             </button>
@@ -878,7 +878,7 @@ class NeonPegmanApp {
         <div class="pause-actions">
           <button type="button" class="results-btn primary" data-pause-act="resume">▶ RESUME RACE</button>
           <button type="button" class="results-btn" data-pause-act="restart">🔄 RESTART STOP</button>
-          <button type="button" class="results-btn" data-pause-act="workshop">🔥 PEGMAN WORKSHOP</button>
+          <button type="button" class="results-btn" data-pause-act="workshop">🔥 STACKMAN AVATAR STATION</button>
           <button type="button" class="results-btn results-btn-wide" data-pause-act="map">🗺️ EXIT TO USA &amp; MEXICO MAP</button>
         </div>
       </div>

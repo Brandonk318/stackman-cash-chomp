@@ -52,7 +52,7 @@ export const TRICKS: TrickDefinition[] = [
   },
   {
     id: 'superman',
-    name: 'Super-Pegman Flight',
+    name: 'Super-Stackman Flight',
     category: 'FLIP',
     sequence: ['U', 'D', 'U'],
     points: 1150,
@@ -60,7 +60,7 @@ export const TRICKS: TrickDefinition[] = [
     animType: 'superman',
     flameBurstColor: '#ffea00',
     emoteEmoji: '🚀',
-    calloutText: 'SUPER-PEGMAN FLIGHT!!',
+    calloutText: 'SUPER-STACKMAN FLIGHT!!',
     triggersSlowMo: true,
   },
 
@@ -186,7 +186,7 @@ export const TRICKS: TrickDefinition[] = [
   },
   {
     id: 'peg_wave',
-    name: 'Pegman Royal Wave',
+    name: 'Stackman Royal Wave',
     category: 'TAUNT',
     sequence: ['L', 'D'],
     shortcutKey: 'e',

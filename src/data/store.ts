@@ -317,6 +317,10 @@ export class GameStore {
   }
 
   isOwned(category: GearCategory, id: string): boolean {
+    if (category === 'crew') {
+      const p = CREW_PRESETS.find((c) => c.id === id);
+      if (p && p.price === 0) return true;
+    }
     return this.getOwnedArray(category).includes(id);
   }
 
@@ -341,6 +345,19 @@ export class GameStore {
     return true;
   }
 
+  setCustomAvatarColors(suitColor?: string, bodyColor?: string): void {
+    if (suitColor !== undefined) {
+      if (suitColor) this.state.equipped.customSuitColor = suitColor;
+      else delete this.state.equipped.customSuitColor;
+    }
+    if (bodyColor !== undefined) {
+      if (bodyColor) this.state.equipped.customBodyColor = bodyColor;
+      else delete this.state.equipped.customBodyColor;
+    }
+    this.saveState();
+    this.notify();
+  }
+
   equipItem(category: GearCategory, id: string): boolean {
     if (category === 'crew') {
       return this.equipCrew(id);
@@ -352,6 +369,7 @@ export class GameStore {
     switch (category) {
       case 'body':
         this.state.equipped.bodyColorId = id;
+        delete this.state.equipped.customBodyColor;
         break;
       case 'hair':
         this.state.equipped.hairId = id;
@@ -361,6 +379,7 @@ export class GameStore {
         break;
       case 'jacket':
         this.state.equipped.jacketId = id;
+        delete this.state.equipped.customSuitColor;
         break;
       case 'board':
         this.state.equipped.boardId = id;
@@ -376,7 +395,11 @@ export class GameStore {
     const preset = CREW_PRESETS.find((c) => c.id === crewId);
     if (!preset) return false;
     if (!this.state.ownedCrews.includes(crewId)) {
-      return false;
+      if (preset.price === 0) {
+        this.state.ownedCrews.push(crewId);
+      } else {
+        return false;
+      }
     }
 
     // Ensure all signature gear from the owned crew preset is also unlocked

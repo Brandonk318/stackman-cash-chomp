@@ -1645,13 +1645,14 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   });
 
   // Crisp All-White Tailored Suit Trousers + White Dress Belt + Silver Buckle
+  const suitTrouserCol = new THREE.Color(gear.jacket.primaryColor || '#f2f5fa');
   const jeansMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#f2f5fa'),
+    color: suitTrouserCol,
     roughness: 0.56,
     metalness: 0.05,
   });
   const jeansCuffMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#e4eaf3'),
+    color: suitTrouserCol.clone().multiplyScalar(0.92),
     roughness: 0.58,
     metalness: 0.05,
   });

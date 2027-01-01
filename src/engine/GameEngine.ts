@@ -587,6 +587,7 @@ export class GameEngine {
   private shadowTrailPos: Float32Array | null = null;
   private shadowTrailCol: Float32Array | null = null;
   private readonly shadowTrailColor = new THREE.Color('#f8fafc');
+  private shadowTrailGhosts: THREE.Mesh[] = [];
   private sceneryPool: SceneryCluster[] = [];
   private lampPool: StreetLampPair[] = [];
   private checkpointZs: number[] = [];
@@ -783,7 +784,7 @@ export class GameEngine {
       alpha: false,
       stencil: false,
     });
-    const maxDpr = this.isMobileDevice ? 1.15 : 1.5;
+    const maxDpr = this.isMobileDevice ? 1.0 : 1.5;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2077,7 +2078,7 @@ export class GameEngine {
     world.add(this.snatchRoadMesh);
 
     // Bustling Electric Neon Street-Festival Living World (crowds, traffic, sky-train, blimp, skyline)
-    this.livingWorld = new LivingWorld(world, stop);
+    this.livingWorld = new LivingWorld(world, stop, this.isMobileDevice);
 
     // Pooled Highway Neon Streetlamps (recycled ahead of player)
     this.buildStreetLampPool(world, stop);
@@ -2979,8 +2980,49 @@ export class GameEngine {
     }
   }
 
+  private createStackmanShadowTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 192;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 128, 192);
+      ctx.fillStyle = '#ffffff';
+      // Iconic Stackman silhouette: big circular head + wide rounded-pill shoulders + straight torso + two legs!
+      // Head
+      ctx.beginPath();
+      ctx.arc(64, 34, 24, 0, Math.PI * 2);
+      ctx.fill();
+      // Shoulders & Torso
+      ctx.beginPath();
+      ctx.roundRect(22, 62, 84, 62, 22);
+      ctx.fill();
+      // Left & Right Legs
+      ctx.beginPath();
+      ctx.roundRect(30, 120, 26, 62, 12);
+      ctx.roundRect(72, 120, 26, 62, 12);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private resolveCharacterTrailColor(): string {
+    const g = this.resolvedGear;
+    if (!g) return '#f8fafc';
+    // Match whichever color the character is (custom suit/character color, or active jacket/body color!)
+    if (g.jacket?.primaryColor && g.jacket.primaryColor !== '#f5f7fb') {
+      return g.jacket.primaryColor;
+    }
+    if (g.body?.color && g.body.id !== 'maps_yellow') {
+      return g.body.color;
+    }
+    return g.jacket?.primaryColor || g.body?.color || '#f8fafc';
+  }
+
   private initShadowTrail(world: THREE.Group): void {
-    const maxPts = 220;
+    const maxPts = 180;
     const pos = new Float32Array(maxPts * 2 * 3);
     const col = new Float32Array(maxPts * 2 * 4);
     const indices: number[] = [];
@@ -2997,20 +3039,38 @@ export class GameEngine {
     geo.setIndex(indices);
     geo.setDrawRange(0, 0);
 
-    // Match Pegman's suit color for a crisp same-color translucent shadow tail!
-    const suitHex = this.resolvedGear?.jacket.primaryColor || '#f8fafc';
-    this.shadowTrailColor.set(suitHex);
+    this.shadowTrailColor.set(this.resolveCharacterTrailColor());
 
     const mat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.65,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     world.add(mesh);
+
+    // 8 Ground-projected Stackman silhouette shadow afterimages along the 3.0s trail!
+    const silTex = this.createStackmanShadowTexture();
+    const silGeo = new THREE.PlaneGeometry(1.55, 2.35);
+    silGeo.rotateX(-Math.PI / 2);
+    this.shadowTrailGhosts = [];
+    for (let i = 0; i < 8; i++) {
+      const gMat = new THREE.MeshBasicMaterial({
+        map: silTex,
+        color: this.shadowTrailColor.clone(),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const gm = new THREE.Mesh(silGeo, gMat);
+      gm.visible = false;
+      gm.frustumCulled = false;
+      world.add(gm);
+      this.shadowTrailGhosts.push(gm);
+    }
 
     this.shadowTrailMesh = mesh;
     this.shadowTrailPos = pos;
@@ -3021,19 +3081,22 @@ export class GameEngine {
   private updateShadowTrail(): void {
     if (!this.shadowTrailMesh || !this.shadowTrailPos || !this.shadowTrailCol) return;
     const now = this.worldTime;
-    const maxPts = 220;
-    const trailDuration = 3.0; // Full 3-second shadow trail tail!
+    const maxPts = 180;
+    const trailDuration = 3.0; // Full 3-second ground shadow trail tail!
 
-    // Record new sample along Pegman's run path
+    // Sample Pegman's ground/surface-projected position along his run path
     const last = this.trailSamples[this.trailSamples.length - 1];
     if (
       !last ||
-      now - last.t >= 0.015 ||
-      Math.hypot(this.px - last.x, this.py - last.y, this.pz - last.z) >= 0.35
+      now - last.t >= 0.018 ||
+      Math.hypot(this.px - last.x, this.py - last.y, this.pz - last.z) >= 0.4
     ) {
+      const groundY = this.activeWallRun
+        ? this.py
+        : Math.max(this.getHillHeightAt(this.pz), this.py < 3.4 ? Math.min(this.py, 2.65) : 0);
       this.trailSamples.push({
         x: this.px,
-        y: this.py,
+        y: groundY,
         z: this.pz,
         tilt: this.wallRunTilt,
         t: now,
@@ -3052,6 +3115,7 @@ export class GameEngine {
     const geo = this.shadowTrailMesh.geometry;
     if (n < 2) {
       geo.setDrawRange(0, 0);
+      for (const gm of this.shadowTrailGhosts) gm.visible = false;
       return;
     }
 
@@ -3061,31 +3125,31 @@ export class GameEngine {
     const g = this.shadowTrailColor.g;
     const b = this.shadowTrailColor.b;
 
+    // Flat ground-hugging shadow ribbon (tilts cleanly onto walls when wall-running!)
     for (let i = 0; i < n; i++) {
       const s = this.trailSamples[i];
       const age = clamp((now - s.t) / trailDuration, 0, 1);
-      const life = 1 - age; // 1 right behind Pegman -> 0 at 3.0s tail end
-      const alpha = life * life * 0.78;
-      // Vertical silhouette ribbon tilted with wallRunTilt, tapering smoothly toward tail tip
-      const upX = -Math.sin(s.tilt);
-      const upY = Math.cos(s.tilt);
-      const lowH = 0.18 + age * 0.55;
-      const highH = 1.85 - age * 0.65;
+      const life = 1 - age;
+      const alpha = life * life * 0.62;
+      const halfW = 0.68 * (0.25 + 0.75 * life);
+      const sideX = Math.cos(s.tilt) * halfW;
+      const sideY = Math.sin(s.tilt) * halfW;
+      const yBase = s.y + 0.08;
 
       const v0 = i * 2;
       const v1 = v0 + 1;
-      pos[v0 * 3] = s.x + upX * lowH;
-      pos[v0 * 3 + 1] = s.y + upY * lowH;
-      pos[v0 * 3 + 2] = s.z + 0.18;
+      pos[v0 * 3] = s.x - sideX;
+      pos[v0 * 3 + 1] = yBase - sideY;
+      pos[v0 * 3 + 2] = s.z + 0.25;
 
-      pos[v1 * 3] = s.x + upX * highH;
-      pos[v1 * 3 + 1] = s.y + upY * highH;
-      pos[v1 * 3 + 2] = s.z + 0.18;
+      pos[v1 * 3] = s.x + sideX;
+      pos[v1 * 3 + 1] = yBase + sideY;
+      pos[v1 * 3 + 2] = s.z + 0.25;
 
       col[v0 * 4] = r;
       col[v0 * 4 + 1] = g;
       col[v0 * 4 + 2] = b;
-      col[v0 * 4 + 3] = alpha * 0.55;
+      col[v0 * 4 + 3] = alpha;
 
       col[v1 * 4] = r;
       col[v1 * 4 + 1] = g;
@@ -3096,6 +3160,33 @@ export class GameEngine {
     (geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (geo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
     geo.setDrawRange(0, (n - 1) * 6);
+
+    // Position the 8 ground-reading Stackman silhouette shadow afterimages along the 3.0s path
+    const ghostCount = this.shadowTrailGhosts.length;
+    for (let gi = 0; gi < ghostCount; gi++) {
+      const gm = this.shadowTrailGhosts[gi];
+      const targetAge = ((gi + 0.6) / ghostCount) * trailDuration;
+      const targetT = now - targetAge;
+      // Find closest sample
+      let best: typeof this.trailSamples[0] | null = null;
+      for (let i = n - 1; i >= 0; i--) {
+        if (this.trailSamples[i].t <= targetT) {
+          best = this.trailSamples[i];
+          break;
+        }
+      }
+      if (!best) {
+        gm.visible = false;
+        continue;
+      }
+      const life = clamp(1 - targetAge / trailDuration, 0, 1);
+      gm.visible = true;
+      gm.position.set(best.x, best.y + 0.11, best.z + 0.2);
+      gm.rotation.set(0, 0, best.tilt);
+      const sc = 0.62 + 0.42 * life;
+      gm.scale.set(sc, 1, sc);
+      (gm.material as THREE.MeshBasicMaterial).opacity = life * life * 0.75;
+    }
   }
 
   private initParticlesAndFx(world: THREE.Group): void {
@@ -3252,6 +3343,7 @@ export class GameEngine {
     this.shadowTrailMesh = null;
     this.shadowTrailPos = null;
     this.shadowTrailCol = null;
+    this.shadowTrailGhosts = [];
     this.rivals = [];
     this.sceneryPool = [];
     this.lampPool = [];
@@ -3388,10 +3480,10 @@ export class GameEngine {
 
       // Adaptive anti-skip frame-pacing guard: if slow mobile GPU drops below ~40fps, lower DPR & disable bloom!
       this.avgFrameMs = this.avgFrameMs * 0.92 + Math.min(rawMs, 60) * 0.08;
-      if (!this.adaptiveScaleDropped && this.avgFrameMs > 25.5) {
+      if (!this.adaptiveScaleDropped && this.avgFrameMs > 24.0) {
         this.adaptiveScaleDropped = true;
         this.bloomEnabled = false;
-        this.renderer.setPixelRatio(1);
+        this.renderer.setPixelRatio(this.isMobileDevice ? 0.8 : 1.0);
       }
 
       // Clamp step strictly <= 33ms so brief mobile hiccups NEVER cause teleporting/skipping!
@@ -4686,7 +4778,7 @@ export class GameEngine {
 
     // 1. Coins (Compiled Rust/WASM magnet + pickup pass + mobile distance culling!)
     const cullFarZ = this.isMobileDevice ? 145 : 210;
-    const coinCount = Math.min(this.coins.length, 512);
+    const coinCount = Math.min(this.coins.length, 1024);
     if (rustPhysics.isReady() && rustPhysics.coinBuf && rustPhysics.coinCollectedOut && coinCount > 0) {
       const cBuf = rustPhysics.coinBuf;
       for (let i = 0; i < coinCount; i++) {
@@ -4697,7 +4789,7 @@ export class GameEngine {
         cBuf[b + 2] = c.z;
         cBuf[b + 3] = c.collected ? 0 : 1;
       }
-      const hitN = rustPhysics.stepCoins(coinCount, simDt, this.px, this.py, this.pz, magnetSq);
+      const hitN = rustPhysics.stepCoins(coinCount, simDt, this.px, this.py, this.pz, this.framePrevPz, magnetSq);
       for (let i = 0; i < coinCount; i++) {
         const c = this.coins[i];
         if (c.collected) continue;
@@ -4719,32 +4811,19 @@ export class GameEngine {
         if (!c || c.collected) continue;
         this.collectCoin(c);
       }
-      // Swept pass over ALL coins: no tunneling at high speed, and covers coins beyond the Rust buffer.
-      for (let i = 0; i < this.coins.length; i++) {
+      // Handle any overflow coins past 1024 (rare)
+      for (let i = coinCount; i < this.coins.length; i++) {
         const c = this.coins[i];
         if (c.collected) continue;
         const rdz = c.z - this.pz;
-        if (i >= coinCount) {
-          const vis = rdz < 16 && rdz > -cullFarZ;
-          c.mesh.visible = vis;
-          if (!vis) continue;
-          c.mesh.rotation.y = this.worldTime * 3.2 + c.phase;
-          c.mesh.position.y = c.y + Math.sin(this.worldTime * 4.5 + c.phase) * 0.15;
-          const mdx = this.px - c.x;
-          const mdy = this.py + 0.9 - c.y;
-          if (mdx * mdx + mdy * mdy + rdz * rdz < magnetSq) {
-            const pull = clamp(simDt * 14, 0, 1);
-            c.x = lerp(c.x, this.px, pull);
-            c.y = lerp(c.y, this.py + 0.9, pull);
-            c.z = lerp(c.z, this.pz, pull);
-            c.mesh.position.set(c.x, c.y, c.z);
-          }
-        }
+        const vis = rdz < 16 && rdz > -cullFarZ;
+        c.mesh.visible = vis;
+        if (!vis) continue;
         const sdz = this.sweptDz(c.z);
-        if (Math.abs(sdz) < 1.7) {
+        if (Math.abs(sdz) < 1.75) {
           const dx = this.px - c.x;
           const dy = this.py + 0.9 - c.y;
-          if (dx * dx + dy * dy + sdz * sdz < 2.6) this.collectCoin(c);
+          if (dx * dx + dy * dy + sdz * sdz < 2.65) this.collectCoin(c);
         }
       }
     } else {
@@ -5888,6 +5967,19 @@ export class GameEngine {
         sc.z += scenerySpan;
       }
       sc.mesh.position.z = sc.z;
+    }
+
+    // Distance-cull walls & hills so distant geometry costs zero mobile GPU draw calls!
+    const envCullFar = this.isMobileDevice ? 220 : 320;
+    for (let i = 0; i < this.wallBuildings.length; i++) {
+      const wb = this.wallBuildings[i];
+      const dz = wb.centerZ - focusZ;
+      wb.mesh.visible = dz < 140 && dz > -envCullFar;
+    }
+    for (let i = 0; i < this.highwayHills.length; i++) {
+      const hh = this.highwayHills[i];
+      const dz = hh.z - focusZ;
+      hh.mesh.visible = dz < 120 && dz > -envCullFar;
     }
 
     // Animate bustling crowds, traffic, sky-train, searchlights, blimp & parallax skyline

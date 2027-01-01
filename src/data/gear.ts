@@ -257,8 +257,8 @@ export const TRAFFIC_SIGN_BOARDS: TrafficSignBoard[] = [
   },
   {
     id: 'pegman_crossing',
-    name: 'PEGMAN XING Sign',
-    subtitle: 'Custom yellow crosswalk sign featuring the neon Pegman silhouette',
+    name: 'STACKMAN XING Sign',
+    subtitle: 'Custom yellow crosswalk sign featuring the neon Stackman silhouette',
     country: 'USA',
     shape: 'diamond',
     bgColor: '#ffd60a',
@@ -267,7 +267,7 @@ export const TRAFFIC_SIGN_BOARDS: TrafficSignBoard[] = [
     accentColor: '#ff5400',
     neonGlow: '#ffea00',
     headerText: 'WATCH OUT',
-    mainText: 'PEGMAN',
+    mainText: 'STACKMAN',
     subText: 'XING ZONE',
     symbol: 'pegman',
     price: 1150,
@@ -622,7 +622,7 @@ export const JACKETS: JacketItem[] = [
   },
   {
     id: 'classic_peg',
-    name: 'Classic Pegman Core',
+    name: 'Classic Stackman Core',
     style: 'classic',
     primaryColor: '#ffbe0b',
     secondaryColor: '#fb8500',
@@ -634,7 +634,7 @@ export const JACKETS: JacketItem[] = [
 export const BODY_COLORS: BodyColorItem[] = [
   {
     id: 'maps_yellow',
-    name: 'Maps Pegman Yellow',
+    name: 'Stackman Classic Gold',
     color: '#ffbe0b',
     emissive: '#ff8800',
     metalness: 0.25,
@@ -761,9 +761,9 @@ export const CREW_PRESETS: CrewPreset[] = [
   },
   {
     id: 'neon_peg',
-    name: 'Neon Peg',
+    name: 'Neon Stackman',
     title: 'Original Street-View Legend',
-    bio: 'The iconic yellow Pegman upgraded with cyan cyber shades, volt hair, and a classic STOP octagon.',
+    bio: 'The iconic Stackman upgraded with cyan cyber shades, volt hair, and a classic STOP octagon.',
     tagline: 'DROPPED FROM SATELLITE. BUILT FOR SPEED.',
     price: 450,
     equipped: {
@@ -807,6 +807,96 @@ export const CREW_PRESETS: CrewPreset[] = [
       boardId: 'holo_border_welcome',
     },
   },
+  {
+    id: 'stackman_midnight',
+    name: 'Midnight Stackman',
+    title: 'Neon Shadow Sprinter',
+    bio: 'Stealth jet-black suit with electric cyber-cyan aura and matching cyan ground-shadow trail.',
+    tagline: 'SILENT. ELECTRIC. UNSTOPPABLE.',
+    price: 0,
+    equipped: {
+      crewId: 'stackman_midnight',
+      bodyColorId: 'cyber_cyan',
+      hairId: 'flaming_inferno',
+      shadesId: 'aviator_neon',
+      jacketId: 'flame_moto',
+      boardId: 'green_i95_exit',
+      customSuitColor: '#0f172a',
+      customBodyColor: '#00f5ff',
+    },
+  },
+  {
+    id: 'stackman_gold',
+    name: '24K Gold Stackman',
+    title: 'Million-Dollar Highway King',
+    bio: 'Drip-drenched in 24K gold from head to kicks with a gleaming gold shadow trail.',
+    tagline: 'PURE GOLD. PURE SPEED.',
+    price: 0,
+    equipped: {
+      crewId: 'stackman_gold',
+      bodyColorId: 'blaze_gold',
+      hairId: 'flaming_inferno',
+      shadesId: 'aviator_neon',
+      jacketId: 'flame_moto',
+      boardId: 'green_i95_exit',
+      customSuitColor: '#f5b800',
+      customBodyColor: '#ffd700',
+    },
+  },
+  {
+    id: 'stackman_sakura',
+    name: 'Cyber Sakura',
+    title: 'Seoul Neon K-Pop Star',
+    bio: 'Blazing hot-pink custom tailored suit built for wall-runs, bus hops, and K-Pop overdrive.',
+    tagline: 'PINK LIGHTNING ON EVERY LANE.',
+    price: 0,
+    equipped: {
+      crewId: 'stackman_sakura',
+      bodyColorId: 'maps_yellow',
+      hairId: 'flaming_inferno',
+      shadesId: 'aviator_neon',
+      jacketId: 'flame_moto',
+      boardId: 'green_i95_exit',
+      customSuitColor: '#ff2a85',
+      customBodyColor: '#ff66b2',
+    },
+  },
+  {
+    id: 'stackman_emerald',
+    name: 'Emerald Viper',
+    title: 'Cash-Chomp Street Legend',
+    bio: 'Money-green suit with neon-emerald glow and a matching cash-green ground shadow tail.',
+    tagline: 'STACK CASH. LEAVE GREEN SHADOWS.',
+    price: 0,
+    equipped: {
+      crewId: 'stackman_emerald',
+      bodyColorId: 'maps_yellow',
+      hairId: 'flaming_inferno',
+      shadesId: 'aviator_neon',
+      jacketId: 'flame_moto',
+      boardId: 'green_i95_exit',
+      customSuitColor: '#10b981',
+      customBodyColor: '#39ff14',
+    },
+  },
+  {
+    id: 'stackman_violet',
+    name: 'Royal Violet',
+    title: 'Aurora Drift Sovereign',
+    bio: 'Regal ultraviolet tailored suit paired with gold chains and a glowing purple shadow trail.',
+    tagline: 'OWN THE HIGHWAY. OWN THE NIGHT.',
+    price: 0,
+    equipped: {
+      crewId: 'stackman_violet',
+      bodyColorId: 'maps_yellow',
+      hairId: 'flaming_inferno',
+      shadesId: 'aviator_neon',
+      jacketId: 'flame_moto',
+      boardId: 'green_i95_exit',
+      customSuitColor: '#7c3aed',
+      customBodyColor: '#c084fc',
+    },
+  },
 ];
 
 export interface ResolvedGear {
@@ -819,10 +909,16 @@ export interface ResolvedGear {
 }
 
 export function resolveEquippedGear(eq: EquippedGear): ResolvedGear {
-  const body = BODY_COLORS.find((b) => b.id === eq.bodyColorId) ?? BODY_COLORS[0];
+  const baseBody = BODY_COLORS.find((b) => b.id === eq.bodyColorId) ?? BODY_COLORS[0];
+  const body = eq.customBodyColor
+    ? { ...baseBody, color: eq.customBodyColor, emissive: eq.customBodyColor }
+    : baseBody;
   const hair = HAIR_STYLES.find((h) => h.id === eq.hairId) ?? HAIR_STYLES[0];
   const shades = SHADES.find((s) => s.id === eq.shadesId) ?? SHADES[0];
-  const jacket = JACKETS.find((j) => j.id === eq.jacketId) ?? JACKETS[0];
+  const baseJacket = JACKETS.find((j) => j.id === eq.jacketId) ?? JACKETS[0];
+  const jacket = eq.customSuitColor
+    ? { ...baseJacket, primaryColor: eq.customSuitColor, secondaryColor: eq.customSuitColor }
+    : baseJacket;
   const board = TRAFFIC_SIGN_BOARDS.find((b) => b.id === eq.boardId) ?? TRAFFIC_SIGN_BOARDS[0];
   const crew = CREW_PRESETS.find((c) => c.id === eq.crewId) ?? CREW_PRESETS[0];
   return { body, hair, shades, jacket, board, crew };

@@ -43,6 +43,7 @@ interface StackmanWasmExports {
     px: number,
     py: number,
     pz: number,
+    prevPz: number,
     magnetRSq: number
   ) => number;
 }
@@ -103,7 +104,7 @@ class RustPhysicsBridge {
         this.trafficBuf = new Float32Array(memBuf, exp.get_traffic_buf_ptr(), 32 * 8);
         this.trafficHitOut = new Int32Array(memBuf, exp.get_traffic_hit_out_ptr(), 4);
         this.rivalBuf = new Float32Array(memBuf, exp.get_rival_buf_ptr(), 8 * 10);
-        this.coinBuf = new Float32Array(memBuf, exp.get_coin_buf_ptr(), 512 * 4);
+        this.coinBuf = new Float32Array(memBuf, exp.get_coin_buf_ptr(), 1024 * 4);
         this.coinCollectedOut = new Int32Array(memBuf, exp.get_coin_collected_out_ptr(), 64);
 
         this.ready = true;
@@ -196,10 +197,11 @@ class RustPhysicsBridge {
     px: number,
     py: number,
     pz: number,
+    prevPz: number,
     magnetRSq: number
   ): number {
     if (!this.exports || !this.coinBuf || !this.coinCollectedOut) return -1;
-    return this.exports.step_coins_magnet(count, dt, px, py, pz, magnetRSq);
+    return this.exports.step_coins_magnet(count, dt, px, py, pz, prevPz, magnetRSq);
   }
 }
 

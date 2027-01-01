@@ -601,7 +601,7 @@ export class CashChompMiniGame {
       this.statusOverlayEl.innerHTML = `
         <div class="cc-modal">
           <h2 class="display-font">⏸ PAUSED</h2>
-          <p>Cash earned so far (<strong>+$${this.sessionCash.toLocaleString()}</strong>) is already banked in your Pegman account!</p>
+          <p>Cash earned so far (<strong>+$${this.sessionCash.toLocaleString()}</strong>) is already banked in your STACKMAN account!</p>
           <div class="cc-modal-actions">
             <button type="button" class="results-btn primary" data-cc-act="pause">▶ RESUME</button>
             <button type="button" class="results-btn" data-cc-act="restart">🔄 RESTART</button>

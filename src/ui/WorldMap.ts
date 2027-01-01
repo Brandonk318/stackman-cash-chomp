@@ -204,7 +204,7 @@ export function playStreetViewSwoop(stop: RouteStop, onComplete: () => void): vo
     </div>
     <div class="swoop-banner">
       <div class="swoop-banner-kicker">STREET VIEW DEPLOYMENT • ${escapeHtml(stop.highway)}</div>
-      <div class="swoop-banner-title">DROPPING PEGMAN ON ${escapeHtml(stop.highway)} • ${escapeHtml(stop.city.toUpperCase())}, ${escapeHtml(stop.code)}...</div>
+      <div class="swoop-banner-title">DROPPING STACKMAN ON ${escapeHtml(stop.highway)} • ${escapeHtml(stop.city.toUpperCase())}, ${escapeHtml(stop.code)}...</div>
     </div>
   `;
 
@@ -725,7 +725,7 @@ export class WorldMapView {
       </span>
       <span class="legend-item">
         <span class="legend-swatch" style="background:#ffd426;box-shadow:0 0 8px #ffd426"></span>
-        Selected / Pegman
+        Selected / Stackman
       </span>
       <span class="legend-item">
         <span class="legend-swatch" style="background:#ff6a00;box-shadow:0 0 8px #ff6a00"></span>
@@ -764,10 +764,10 @@ export class WorldMapView {
     // Authentic Draggable Yellow Pegman Street View Dock
     const pegDock = document.createElement('div');
     pegDock.className = 'pegman-dock';
-    pegDock.title = 'Drag Pegman onto ANY state or Mexico pin on the map!';
+    pegDock.title = 'Drag Stackman onto ANY state or Mexico pin on the map!';
     pegDock.innerHTML = `
       <div class="pegman-avatar-wrap">${createPegmanSvgMarkup(38)}</div>
-      <span class="pegman-dock-label">DRAG PEGMAN</span>
+      <span class="pegman-dock-label">DRAG STACKMAN</span>
       <span class="pegman-dock-sub">Drop on any pin</span>
     `;
     pegDock.addEventListener('pointerdown', (e) => this.startPegmanDrag(e));
@@ -1297,7 +1297,7 @@ export class WorldMapView {
 
       <div class="sv-footer">
         <button type="button" class="btn-drop-pegman" ${unlocked ? '' : 'disabled'}>
-          <span>${unlocked ? `🔥 DROP PEGMAN • RACE #${stop.raceNumber ?? 1}` : '🔒 CONQUER NEIGHBOR OR ENABLE FREE ROAM'}</span>
+          <span>${unlocked ? `🔥 DROP STACKMAN • RACE #${stop.raceNumber ?? 1}` : '🔒 CONQUER NEIGHBOR OR ENABLE FREE ROAM'}</span>
         </button>
       </div>
     `;

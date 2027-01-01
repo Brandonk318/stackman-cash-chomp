@@ -206,6 +206,8 @@ export interface EquippedGear {
   shadesId: string;
   jacketId: string;
   boardId: string;
+  customSuitColor?: string;
+  customBodyColor?: string;
 }
 
 export type TrickDir = 'U' | 'D' | 'L' | 'R';

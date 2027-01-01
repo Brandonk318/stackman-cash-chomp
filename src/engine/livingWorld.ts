@@ -206,8 +206,10 @@ export class LivingWorld {
 
   // 6. Parallax Layered Distant Skyline / Mountain Silhouettes
   private skylineClusters: SkylineCluster[] = [];
+  private readonly liteMode: boolean;
 
-  constructor(worldGroup: THREE.Group, stop: RouteStop) {
+  constructor(worldGroup: THREE.Group, stop: RouteStop, liteMode = false) {
+    this.liteMode = liteMode;
     this.worldGroup = worldGroup;
     this.stop = stop;
     this.root = new THREE.Group();
@@ -233,10 +235,12 @@ export class LivingWorld {
     ];
 
     this.buildGuardrailsAndFestoonLights();
-    this.buildCrowdGrandstandsAndSpectators();
     this.buildRoadsideBillboards();
-    this.buildServiceHighwaysAndSkyTrain();
-    this.buildSearchlightsAndBlimp();
+    if (!this.liteMode) {
+      this.buildCrowdGrandstandsAndSpectators();
+      this.buildServiceHighwaysAndSkyTrain();
+      this.buildSearchlightsAndBlimp();
+    }
     this.buildParallaxSkyline();
 
     // Populate all InstancedMesh transforms immediately so frame 0 renders cleanly
@@ -773,7 +777,7 @@ export class LivingWorld {
       {
         id: `city_live_${this.stop.id}`,
         headline: `${cityUpper} LIVE!`,
-        subline: `ROUTE BLAZE CIRCUIT • ${this.stop.code}`,
+        subline: `STACKMAN CIRCUIT • ${this.stop.code}`,
         badge: 'TONIGHT',
         primary: pHex,
         secondary: sHex,
@@ -799,7 +803,7 @@ export class LivingWorld {
       },
       {
         id: `expo_${this.stop.id}`,
-        headline: 'ROUTE BLAZE EXPO',
+        headline: 'STACKMAN EXPO',
         subline: `LIVE STUNT FESTIVAL • ${this.stop.region.toUpperCase()}`,
         badge: 'ALL ACCESS',
         primary: '#a855f7',
@@ -1518,7 +1522,7 @@ export class LivingWorld {
     ctx.fillRect(14, 28, w - 28, 4);
     ctx.fillRect(14, h - 32, w - 28, 4);
 
-    // Main LED banner text: "NEON PEGMAN TOUR • ${stop.code}"
+    // Main LED banner text: "STACKMAN WORLD TOUR • ${stop.code}"
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1526,7 +1530,7 @@ export class LivingWorld {
     ctx.shadowColor = pHex;
     ctx.shadowBlur = 16;
     ctx.fillStyle = '#ffbe0b';
-    ctx.fillText(`NEON PEGMAN TOUR  •  ${this.stop.code}`, w * 0.5, h * 0.44);
+    ctx.fillText(`STACKMAN WORLD TOUR  •  ${this.stop.code}`, w * 0.5, h * 0.44);
 
     ctx.shadowColor = sHex;
     ctx.shadowBlur = 10;
@@ -2057,6 +2061,7 @@ export class LivingWorld {
     // 2. Cheering Crowd Grandstands, 168 Spectators & Camera Strobe Flashes
     // ------------------------------------------------------------------------
     const bassBeat = 1.0 + Math.abs(Math.sin(time * (inSnatchZone ? 12.0 : 7.2))) * (inSnatchZone ? 0.24 : 0.14);
+    if (!this.liteMode) {
     for (const plat of this.crowdPlatforms) {
       plat.z = wrapZ(plat.z, focusZ, this.crowdSpan, 48);
       plat.group.position.z = plat.z;
@@ -2160,6 +2165,7 @@ export class LivingWorld {
       }
     }
     this.flashInst.instanceMatrix.needsUpdate = true;
+    }
 
     // ------------------------------------------------------------------------
     // 3. Vibrant Animated Roadside Neon Billboards
@@ -2177,6 +2183,7 @@ export class LivingWorld {
     // ------------------------------------------------------------------------
     // 4. Parallel Service Highways, 12 Synthwave Cars & Elevated Sky-Train
     // ------------------------------------------------------------------------
+    if (!this.liteMode) {
     this.serviceRoadLeft.position.z = focusZ - 160;
     this.serviceRoadRight.position.z = focusZ - 160;
     this.serviceRoadTex.offset.y = (-focusZ / 480) * 24;
@@ -2231,6 +2238,8 @@ export class LivingWorld {
     for (let b = 0; b < this.blimpBeacons.length; b++) {
       const blink = 0.72 + 0.55 * Math.sin(time * (inSnatchZone ? 10 : 5) + b * 2.1);
       this.blimpBeacons[b].scale.setScalar(Math.max(0.35, blink));
+    }
+
     }
 
     // ------------------------------------------------------------------------

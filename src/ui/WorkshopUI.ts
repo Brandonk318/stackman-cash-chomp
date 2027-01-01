@@ -40,12 +40,12 @@ interface PreviewAnimSpec {
 }
 
 const CATEGORY_TABS: CategoryTabSpec[] = [
+  { id: 'crew', label: '👤 CHARACTERS', count: CREW_PRESETS.length },
   { id: 'board', label: '🚦 TRAFFIC SIGNS', count: TRAFFIC_SIGN_BOARDS.length },
   { id: 'hair', label: '🔥 FLAMING HAIR', count: HAIR_STYLES.length },
-  { id: 'crew', label: '⚡ CREW', count: CREW_PRESETS.length },
   { id: 'shades', label: '🕶️ SHADES', count: SHADES.length },
-  { id: 'jacket', label: '🧥 JACKETS', count: JACKETS.length },
-  { id: 'body', label: '🎨 PEGMAN COLORS', count: BODY_COLORS.length },
+  { id: 'jacket', label: '🧥 SUITS', count: JACKETS.length },
+  { id: 'body', label: '🎨 STACKMAN COLORS', count: BODY_COLORS.length },
 ];
 
 const PREVIEW_CYCLES: Record<Exclude<PreviewEmoteKey, 'sprint'>, PreviewAnimSpec[]> = {
@@ -103,7 +103,7 @@ function getSignSwatchStyle(board: TrafficSignBoard): string {
 
 export class WorkshopUI {
   private container: HTMLElement;
-  private activeCategory: GearCategory = 'board';
+  private activeCategory: GearCategory = 'crew';
   private unsubscribeStore: (() => void) | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
@@ -245,6 +245,85 @@ export class WorkshopUI {
     // ── RIGHT: GEAR CATALOG & TRAFFIC-SIGN SHOP ──────────────────────────────
     const catalog = document.createElement('section');
     catalog.className = 'workshop-catalog';
+
+    // ── AVATAR CREATION STATION BAR (Live Suit & Character Color Customizer) ─
+    const creatorBar = document.createElement('div');
+    creatorBar.className = 'avatar-creator-bar';
+    const swatches = [
+      { name: 'Classic White', hex: '#f5f7fb' },
+      { name: '24K Gold', hex: '#f5b800' },
+      { name: 'Cyber Cyan', hex: '#00f5ff' },
+      { name: 'Hot Pink', hex: '#ff2a85' },
+      { name: 'Cash Green', hex: '#10b981' },
+      { name: 'Crimson', hex: '#ef4444' },
+      { name: 'Royal Violet', hex: '#7c3aed' },
+      { name: 'Stealth Black', hex: '#0f172a' },
+    ];
+    creatorBar.innerHTML = `
+      <div class="avatar-creator-head">
+        <span class="avatar-creator-title">✨ STACKMAN AVATAR CREATION STATION</span>
+        <div class="avatar-creator-actions">
+          <button type="button" class="avatar-mini-btn" data-avatar-random>🎲 RANDOMIZE</button>
+          <button type="button" class="avatar-mini-btn" data-avatar-reset>↺ WHITE SUIT</button>
+        </div>
+      </div>
+      <div class="avatar-creator-controls">
+        <label class="avatar-color-picker">
+          <span>SUIT & TRAIL</span>
+          <input type="color" value="#f5f7fb" data-suit-color />
+        </label>
+        <label class="avatar-color-picker">
+          <span>HEAD COLOR</span>
+          <input type="color" value="#ffbe0b" data-body-color />
+        </label>
+        <div class="avatar-swatches">
+          ${swatches
+            .map(
+              (sw) =>
+                `<button type="button" class="avatar-swatch" data-swatch="${sw.hex}" title="${sw.name}" style="background:${sw.hex}"></button>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+    const suitInput = creatorBar.querySelector<HTMLInputElement>('[data-suit-color]');
+    const bodyInput = creatorBar.querySelector<HTMLInputElement>('[data-body-color]');
+    suitInput?.addEventListener('input', () => {
+      gameStore.setCustomAvatarColors(suitInput.value, undefined);
+    });
+    bodyInput?.addEventListener('input', () => {
+      gameStore.setCustomAvatarColors(undefined, bodyInput.value);
+    });
+    creatorBar.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const swatchBtn = target.closest<HTMLButtonElement>('[data-swatch]');
+      if (swatchBtn?.dataset.swatch) {
+        audioEngine.unlock();
+        audioEngine.playUiClick();
+        const hex = swatchBtn.dataset.swatch;
+        if (suitInput) suitInput.value = hex;
+        gameStore.setCustomAvatarColors(hex, undefined);
+        return;
+      }
+      if (target.closest('[data-avatar-random]')) {
+        audioEngine.unlock();
+        audioEngine.playUiClick();
+        const pick = swatches[Math.floor(Math.random() * swatches.length)].hex;
+        const headPick = swatches[Math.floor(Math.random() * swatches.length)].hex;
+        if (suitInput) suitInput.value = pick;
+        if (bodyInput) bodyInput.value = headPick;
+        gameStore.setCustomAvatarColors(pick, headPick);
+        return;
+      }
+      if (target.closest('[data-avatar-reset]')) {
+        audioEngine.unlock();
+        audioEngine.playUiClick();
+        if (suitInput) suitInput.value = '#f5f7fb';
+        if (bodyInput) bodyInput.value = '#ffbe0b';
+        gameStore.setCustomAvatarColors('', '');
+      }
+    });
+    catalog.appendChild(creatorBar);
 
     this.catTabsEl = document.createElement('div');
     this.catTabsEl.className = 'workshop-cat-tabs';
