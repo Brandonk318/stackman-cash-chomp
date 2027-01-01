@@ -1959,9 +1959,14 @@ export class GameEngine {
     );
     world.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight(0xfff5e4, 1.35);
+    this.dirLight = new THREE.DirectionalLight(0xfff7eb, 1.48);
     this.dirLight.position.set(18, 36, 24);
     world.add(this.dirLight);
+
+    // Subtle cool studio back-rim light for smooth modern 3D silhouettes & glossy highlights!
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.65);
+    rimLight.position.set(-16, 14, -22);
+    world.add(rimLight);
 
     // Sky Dome, Outrun Sun (tinted per color-palette category!) & Starfield
     this.skyDome = createSkyDome(stop.theme.skyTop, stop.theme.skyHorizon);

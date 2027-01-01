@@ -1683,17 +1683,26 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
 
   const bodyType = gear.bodyType ?? 'classic';
   const suitPrimaryCol = new THREE.Color(gear.jacket.primaryColor || '#f5f7fb');
-  const suitMat = new THREE.MeshStandardMaterial({
-    color: suitPrimaryCol,
-    roughness: bodyType === 'bubble' ? 0.16 : bodyType === 'mech' ? 0.28 : 0.42,
-    metalness: bodyType === 'mech' ? 0.62 : bodyType === 'bubble' ? 0.18 : 0.14,
-  });
+  const suitMat =
+    bodyType === 'bubble' || bodyType === 'stickman'
+      ? new THREE.MeshPhysicalMaterial({
+          color: suitPrimaryCol,
+          roughness: 0.15,
+          metalness: 0.08,
+          clearcoat: 0.92,
+          clearcoatRoughness: 0.12,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: suitPrimaryCol,
+          roughness: bodyType === 'mech' ? 0.26 : 0.36,
+          metalness: bodyType === 'mech' ? 0.62 : 0.16,
+        });
   const neonAccentMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(gear.jacket.trimGlow || '#00f5ff'),
   });
 
   const pelvis = new THREE.Group();
-  pelvis.position.y = -0.24;
+  pelvis.position.y = bodyType === 'bubble' ? -0.34 : -0.24;
   centerPivot.add(pelvis);
 
   if (bodyType === 'classic') {
@@ -1716,13 +1725,14 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
     buckleMesh.position.set(0, 0.068, -0.132);
     pelvis.add(buckleMesh);
   } else if (bodyType === 'bubble') {
-    const hipBubble = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 14), jeansMat);
-    hipBubble.scale.set(1.15, 0.65, 0.95);
-    hipBubble.position.y = 0.02;
+    const hipBubble = new THREE.Mesh(new THREE.SphereGeometry(0.34, 28, 20), suitMat);
+    hipBubble.scale.set(1.14, 0.62, 0.96);
+    hipBubble.position.y = 0.01;
     pelvis.add(hipBubble);
   } else if (bodyType === 'stickman') {
-    const hipJoint = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), jeansMat);
-    hipJoint.position.y = 0.02;
+    const hipJoint = new THREE.Mesh(new THREE.SphereGeometry(0.125, 20, 16), suitMat);
+    hipJoint.scale.set(1.15, 0.85, 0.92);
+    hipJoint.position.y = 0.03;
     pelvis.add(hipJoint);
   } else {
     // mech pelvis
@@ -1747,28 +1757,36 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
     boot.position.set(0, -0.285, -0.025);
 
     if (bodyType === 'bubble') {
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.16, 8, 12), jeansMat);
-      thigh.position.y = -0.135;
+      knee.position.y = -0.20;
+      boot.position.set(0, -0.22, -0.03);
+      const thigh = new THREE.Mesh(new THREE.SphereGeometry(0.165, 22, 16), suitMat);
+      thigh.scale.set(1.0, 0.92, 1.0);
+      thigh.position.y = -0.10;
       hip.add(thigh);
-      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.15, 8, 12), jeansMat);
-      shin.position.y = -0.115;
+      const shin = new THREE.Mesh(new THREE.SphereGeometry(0.155, 22, 16), suitMat);
+      shin.scale.set(1.0, 0.9, 1.0);
+      shin.position.y = -0.09;
       knee.add(shin);
-      const bubbleShoe = new THREE.Mesh(new THREE.SphereGeometry(0.165, 16, 12), bootLeatherMat);
-      bubbleShoe.scale.set(0.95, 0.65, 1.35);
-      bubbleShoe.position.set(0, 0.03, -0.03);
+      const bubbleShoe = new THREE.Mesh(new THREE.SphereGeometry(0.175, 24, 18), bootLeatherMat);
+      bubbleShoe.scale.set(0.98, 0.66, 1.38);
+      bubbleShoe.position.set(0, 0.02, -0.035);
       boot.add(bubbleShoe);
+      const shoeRim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.024, 10, 24), neonAccentMat);
+      shoeRim.rotation.x = Math.PI / 2;
+      shoeRim.scale.set(0.95, 1.32, 1.0);
+      shoeRim.position.set(0, -0.04, -0.035);
+      boot.add(shoeRim);
     } else if (bodyType === 'stickman') {
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.054, 0.28, 12), jeansMat);
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.20, 10, 16), suitMat);
       thigh.position.y = -0.135;
       hip.add(thigh);
-      const kneeDot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), jeansMat);
-      knee.add(kneeDot);
-      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.048, 0.24, 12), jeansMat);
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.20, 10, 16), suitMat);
       shin.position.y = -0.12;
       knee.add(shin);
-      const sneaker = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.10, 0.25), bootLeatherMat);
-      sneaker.position.set(0, 0.02, -0.03);
-      boot.add(sneaker);
+      const signFoot = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.11, 10, 16), bootLeatherMat);
+      signFoot.rotation.x = Math.PI / 2;
+      signFoot.position.set(0, 0.02, -0.04);
+      boot.add(signFoot);
     } else if (bodyType === 'mech') {
       const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.24), suitMat);
       thigh.position.y = -0.135;
@@ -1827,30 +1845,41 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   const rightLeg = makeLeg(1);
 
   const torso = new THREE.Group();
-  torso.position.y = 0.37;
+  torso.position.y = bodyType === 'bubble' ? 0.25 : 0.37;
   pelvis.add(torso);
 
   if (bodyType === 'bubble') {
-    // Big glossy inflatable Bubble-Body torso!
-    const bubbleTorso = new THREE.Mesh(new THREE.SphereGeometry(0.45, 24, 18), suitMat);
-    bubbleTorso.scale.set(1.06, 0.88, 0.88);
-    bubbleTorso.position.y = 0.02;
-    torso.add(bubbleTorso);
-    const bubbleCollar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.055, 10, 20), beltLeatherMat);
-    bubbleCollar.rotation.x = Math.PI / 2;
-    bubbleCollar.position.y = 0.34;
-    torso.add(bubbleCollar);
+    // Short, cool 3-tier stacked glossy Bubble-Body rider!
+    const bellyStack = new THREE.Mesh(new THREE.SphereGeometry(0.37, 32, 24), suitMat);
+    bellyStack.scale.set(1.12, 0.68, 0.96);
+    bellyStack.position.y = -0.08;
+    torso.add(bellyStack);
+
+    const chestStack = new THREE.Mesh(new THREE.SphereGeometry(0.39, 32, 24), suitMat);
+    chestStack.scale.set(1.16, 0.72, 0.98);
+    chestStack.position.y = 0.14;
+    torso.add(chestStack);
+
+    const puffCollar = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.08, 16, 32), suitMat);
+    puffCollar.rotation.x = Math.PI / 2;
+    puffCollar.position.y = 0.34;
+    torso.add(puffCollar);
+
+    const neonChestTrim = new THREE.Mesh(new THREE.TorusGeometry(0.385, 0.018, 10, 32), neonAccentMat);
+    neonChestTrim.rotation.x = Math.PI / 2;
+    neonChestTrim.scale.set(1.14, 0.95, 1.0);
+    neonChestTrim.position.y = 0.03;
+    torso.add(neonChestTrim);
   } else if (bodyType === 'stickman') {
-    // Sleek 3D Stickman core + customizable fitted dress-suit vest/jacket!
-    const stickCore = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.68, 12), bodyMat);
-    stickCore.position.y = 0.02;
-    torso.add(stickCore);
-    const stickSuitVest = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.125, 0.56, 14), suitMat);
-    stickSuitVest.position.y = 0.0;
-    torso.add(stickSuitVest);
-    const collarBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.14), suitMat);
-    collarBar.position.y = 0.26;
-    torso.add(collarBar);
+    // Iconic Pedestrian Road-Sign Stickman smooth rounded-pill torso & shoulder arch!
+    const signTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.36, 12, 20), suitMat);
+    signTorso.scale.set(1.08, 1.0, 0.78);
+    signTorso.position.y = 0.02;
+    torso.add(signTorso);
+    const shoulderArch = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.32, 10, 16), suitMat);
+    shoulderArch.rotation.z = Math.PI / 2;
+    shoulderArch.position.y = 0.24;
+    torso.add(shoulderArch);
   } else if (bodyType === 'mech') {
     // Broad armored Cyber-Mech chestplate + glowing arc-reactor core!
     const mechTorso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.66, 0.34), suitMat);
@@ -1886,26 +1915,30 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
     shoulder.add(forearm);
 
     if (bodyType === 'bubble') {
-      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.18, 8, 12), suitMat);
-      upper.position.y = -0.13;
+      shoulder.position.set(xSign * 0.48, 0.21, 0);
+      forearm.position.y = -0.20;
+      const shPuff = new THREE.Mesh(new THREE.SphereGeometry(0.155, 20, 16), suitMat);
+      shPuff.position.y = -0.02;
+      shoulder.add(shPuff);
+      const upper = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 16), suitMat);
+      upper.position.y = -0.14;
       shoulder.add(upper);
-      const lower = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.16, 8, 12), suitMat);
-      lower.position.y = -0.10;
+      const lower = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 16), suitMat);
+      lower.position.y = -0.08;
       forearm.add(lower);
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 12), bodyMat);
-      hand.position.y = -0.24;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.145, 22, 16), bodyMat);
+      hand.position.y = -0.20;
       forearm.add(hand);
     } else if (bodyType === 'stickman') {
-      const shDot = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), suitMat);
-      shoulder.add(shDot);
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.046, 0.28, 10), suitMat);
-      upper.position.y = -0.135;
+      shoulder.position.set(xSign * 0.24, 0.24, 0);
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, 0.19, 10, 16), suitMat);
+      upper.position.y = -0.125;
       shoulder.add(upper);
-      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.042, 0.24, 10), suitMat);
-      lower.position.y = -0.11;
+      const lower = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.18, 10, 16), suitMat);
+      lower.position.y = -0.105;
       forearm.add(lower);
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), bodyMat);
-      hand.position.y = -0.245;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), bodyMat);
+      hand.position.y = -0.235;
       forearm.add(hand);
     } else if (bodyType === 'mech') {
       const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.20, 0.28), suitMat);
@@ -1967,46 +2000,95 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
   }
 
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, bodyType === 'bubble' ? 0.72 : 0.675, 0);
+  headGroup.position.set(0, bodyType === 'bubble' ? 0.62 : bodyType === 'stickman' ? 0.72 : 0.675, 0);
   torso.add(headGroup);
+
+  const bubbleHeadMat =
+    bodyType === 'bubble' || bodyType === 'stickman'
+      ? new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(gear.body.color),
+          emissive: new THREE.Color(gear.body.emissive),
+          emissiveIntensity: 0.12,
+          roughness: 0.14,
+          metalness: 0.08,
+          clearcoat: 0.95,
+          clearcoatRoughness: 0.1,
+        })
+      : bodyMat;
 
   const headGeo =
     bodyType === 'mech'
       ? new THREE.BoxGeometry(0.56, 0.56, 0.46)
       : bodyType === 'bubble'
-        ? new THREE.SphereGeometry(0.36, 28, 20)
+        ? new THREE.SphereGeometry(0.38, 36, 28)
         : new THREE.SphereGeometry(0.325, 32, 24);
-  const headMesh = new THREE.Mesh(headGeo, bodyMat);
+  const headMesh = new THREE.Mesh(headGeo, bubbleHeadMat);
   if (bodyType === 'classic') {
     headMesh.scale.set(1.0, 1.0, 0.74);
   } else if (bodyType === 'bubble') {
-    headMesh.scale.set(1.04, 1.0, 0.96);
+    headMesh.scale.set(1.06, 0.98, 0.96);
   }
   headMesh.castShadow = true;
   headGroup.add(headMesh);
 
-  // Classic friendly Pegman eyes + smile seated cleanly on the flat-3D circular face (-Z front at z ≈ -0.24)
-  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0b0d14, roughness: 0.12, metalness: 0.2 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0b0d14, roughness: 0.08, metalness: 0.25 });
+  const whiteScleraMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 0.05 });
   const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.040, 10, 10), eyeMat);
-    eye.position.set(s * 0.105, 0.038, -0.222);
-    headGroup.add(eye);
 
-    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), glintMat);
-    glint.position.set(s * 0.094, 0.052, -0.252);
-    headGroup.add(glint);
+  if (bodyType === 'bubble') {
+    // Big, closer-together expressive modern 3D vinyl eyes seated cleanly on the front of the bubble face!
+    for (const s of [-1, 1]) {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.092, 20, 16), whiteScleraMat);
+      sclera.scale.set(0.92, 1.12, 0.55);
+      sclera.position.set(s * 0.082, 0.04, -0.335);
+      headGroup.add(sclera);
+
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.062, 18, 14), eyeMat);
+      pupil.scale.set(0.92, 1.08, 0.55);
+      pupil.position.set(s * 0.076, 0.036, -0.365);
+      headGroup.add(pupil);
+
+      const bigGlint = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 10), glintMat);
+      bigGlint.position.set(s * 0.056, 0.068, -0.392);
+      headGroup.add(bigGlint);
+
+      const miniGlint = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), glintMat);
+      miniGlint.position.set(s * 0.094, 0.018, -0.392);
+      headGroup.add(miniGlint);
+    }
+
+    // Cool confident rider smirk
+    const smileGeo = new THREE.TorusGeometry(0.072, 0.016, 10, 20, Math.PI * 0.78);
+    const smile = new THREE.Mesh(smileGeo, eyeMat);
+    smile.position.set(0, -0.095, -0.335);
+    smile.rotation.z = Math.PI * 1.11;
+    headGroup.add(smile);
+
+    // Cool raised forehead visor/shades band sitting right above his big eyes so eyes stay 100% visible!
+    const visorGroup = new THREE.Group();
+    visorGroup.position.set(0, 0.16, -0.10);
+    visorGroup.rotation.x = -0.32;
+    attachShadesToHead(visorGroup, gear.shades);
+    headGroup.add(visorGroup);
+  } else {
+    for (const s of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.040, 10, 10), eyeMat);
+      eye.position.set(s * 0.105, 0.038, -0.222);
+      headGroup.add(eye);
+
+      const glint = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), glintMat);
+      glint.position.set(s * 0.094, 0.052, -0.252);
+      headGroup.add(glint);
+    }
+
+    const smileGeo = new THREE.TorusGeometry(0.082, 0.016, 8, 16, Math.PI * 0.85);
+    const smile = new THREE.Mesh(smileGeo, eyeMat);
+    smile.position.set(0, -0.068, -0.224);
+    smile.rotation.z = Math.PI * 1.075;
+    headGroup.add(smile);
+
+    attachShadesToHead(headGroup, gear.shades);
   }
-
-  // Cheerful Pegman grin arc
-  const smileGeo = new THREE.TorusGeometry(0.082, 0.016, 8, 16, Math.PI * 0.85);
-  const smile = new THREE.Mesh(smileGeo, eyeMat);
-  smile.position.set(0, -0.068, -0.224);
-  smile.rotation.z = Math.PI * 1.075;
-  headGroup.add(smile);
-
-  // Attach classic dark Shades & sleek smooth glowing Flame Hair
-  attachShadesToHead(headGroup, gear.shades);
   const hairRig = attachHairToHead(headGroup, gear.hair);
 
   // --------------------------------------------------------------------------
@@ -5153,10 +5235,17 @@ export function createSubwayBusMesh(
   body.position.set(0, 0.38 + bodyH * 0.5, 0);
   group.add(body);
 
-  // Clean walkable roof deck + bright neon runway rails so player sees they can hop on top!
-  const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.12, length * 0.96), roofMat);
+  // Smooth rounded modern roof bevels + walkable deck so buses look sleek instead of blocky!
+  const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(width * 0.88, 0.12, length * 0.96), roofMat);
   roofDeck.position.set(0, roofY + 0.02, 0);
   group.add(roofDeck);
+  const bevelGeo = new THREE.CylinderGeometry(0.14, 0.14, length * 0.96, 12);
+  bevelGeo.rotateX(Math.PI / 2);
+  for (const sx of [-1, 1]) {
+    const bevel = new THREE.Mesh(bevelGeo, bodyMat);
+    bevel.position.set(sx * (width * 0.45), roofY - 0.05, 0);
+    group.add(bevel);
+  }
 
   for (const sx of [-1, 1]) {
     const roofRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, length * 0.94), accentMat);

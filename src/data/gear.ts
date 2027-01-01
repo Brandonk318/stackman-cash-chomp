@@ -920,8 +920,8 @@ export const CREW_PRESETS: CrewPreset[] = [
   {
     id: 'stickman_pro',
     name: 'Stickman Pro',
-    title: 'Dressable Custom Stickman',
-    bio: 'Ultra-agile 3D stickman dressed in a customizable tailored suit, sneakers, shades, and gold chains.',
+    title: 'Road-Sign Pedestrian Icon',
+    bio: 'Classic pedestrian crossing road-sign stickman brought to glossy 3D — fully dressable with any suit color, shades, hair & gold chains.',
     tagline: 'SLIM FRAME. MAX VELOCITY.',
     price: 0,
     equipped: {
