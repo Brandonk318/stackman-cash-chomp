@@ -354,16 +354,16 @@ export class WorkshopUI {
   }
 
   private initThreeStage(): void {
-    const width = Math.max(300, this.canvasHost.clientWidth || 520);
-    const height = Math.max(260, this.canvasHost.clientHeight || 480);
+    const width = Math.max(120, this.canvasHost.clientWidth || 360);
+    const height = Math.max(140, this.canvasHost.clientHeight || 280);
 
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x060b1c, 0.045);
     this.scene = scene;
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 80);
-    camera.position.set(0, 2.38, 5.45);
-    camera.lookAt(0, 1.48, 0);
+    camera.position.set(0, 1.85, 4.85);
+    camera.lookAt(0, 1.15, 0);
     this.camera = camera;
 
     const renderer = new THREE.WebGLRenderer({
@@ -509,17 +509,23 @@ export class WorkshopUI {
       this.resizeObserver.observe(this.canvasHost);
     }
 
+    requestAnimationFrame(() => this.handleResize());
     this.lastFrameTime = performance.now();
     this.animate(this.lastFrameTime);
   }
 
   private handleResize(): void {
     if (!this.renderer || !this.camera || !this.canvasHost) return;
-    const width = Math.max(200, this.canvasHost.clientWidth);
-    const height = Math.max(200, this.canvasHost.clientHeight);
-    this.camera.aspect = width / height;
+    const width = Math.max(120, this.canvasHost.clientWidth);
+    const height = Math.max(140, this.canvasHost.clientHeight);
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    this.camera.position.set(0, 1.75, aspect > 1.35 ? 4.55 : 5.05);
+    this.camera.lookAt(0, 1.12, 0);
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    this.renderer.setSize(width, height, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
   }
 
   private rebuildPegmanRig(equipped: EquippedGear): void {

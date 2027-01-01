@@ -38,7 +38,7 @@ import type {
   SavedReplay,
 } from './types';
 
-type AppView = 'map' | 'workshop' | 'boards' | 'replays' | 'minigame' | 'race' | 'replay';
+type AppView = 'menu' | 'map' | 'workshop' | 'boards' | 'replays' | 'minigame' | 'race' | 'replay';
 
 function escapeHtml(value: string): string {
   return value
@@ -141,7 +141,7 @@ class NeonPegmanApp {
     });
 
     this.syncNavStats(gameStore.getState());
-    this.switchView('map');
+    this.switchView('menu');
     this.checkUrlMultiplayerInvite();
   }
 
@@ -197,7 +197,7 @@ class NeonPegmanApp {
     brandLogo.addEventListener('click', () => {
       this.ensureAudioUnlocked();
       audioEngine.playUiClick();
-      this.switchView('map');
+      this.switchView('menu');
     });
 
     this.topNavEl.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((btn) => {
@@ -369,7 +369,7 @@ class NeonPegmanApp {
     this.teardownCurrentView();
     this.activeView = view;
 
-    const isFullscreen3D = view === 'race' || view === 'replay';
+    const isFullscreen3D = view === 'race' || view === 'replay' || view === 'menu';
     this.topNavEl.classList.toggle('hidden', isFullscreen3D);
     this.stageEl.classList.toggle('fullscreen', isFullscreen3D);
 
@@ -384,7 +384,9 @@ class NeonPegmanApp {
       audioEngine.startMusic();
     }
 
-    if (view === 'map') {
+    if (view === 'menu') {
+      this.mountOpeningMenuView(state);
+    } else if (view === 'map') {
       this.mountMapView(state);
     } else if (view === 'workshop') {
       this.mountWorkshopView();
@@ -395,6 +397,110 @@ class NeonPegmanApp {
     } else if (view === 'replays') {
       this.renderReplaysView();
     }
+  }
+
+  private mountOpeningMenuView(state: PlayerSaveData): void {
+    const stop = getRaceById(state.currentStopId) ?? ROUTE_STOPS[0];
+    const raceNum = stop.raceNumber ?? 1;
+    const completedCount = Object.keys(state.records).length;
+    const panel = document.createElement('div');
+    panel.className = 'opening-menu-screen';
+    panel.innerHTML = `
+      <div class="opening-menu-bg-grid"></div>
+      <div class="opening-menu-topbar">
+        <div class="opening-stat-pill">💰 $${state.cash.toLocaleString()}</div>
+        <div class="opening-stat-pill">🪧 ${state.surfboardStock} BOARDS</div>
+        <div class="opening-stat-pill">🏁 ${completedCount}/500 RACES</div>
+        <button type="button" class="opening-audio-btn" data-menu-music title="Toggle Music">${state.settings.musicEnabled ? '🎵 ON' : '🎵 OFF'}</button>
+      </div>
+
+      <div class="opening-menu-hero">
+        <div class="opening-badge">🔥 500-RACE NEON HIGHWAY RUNNER &amp; ARCADE</div>
+        <h1 class="opening-title">STACKMAN</h1>
+        <div class="opening-subtitle">CASH CHOMP</div>
+        <p class="opening-tagline">
+          Wall-Run 10 Diverse Towers • Hop Subway Buses • 5 Biomes • K-Pop × Highway Classics
+        </p>
+
+        <button type="button" class="opening-play-btn" data-menu-act="play">
+          🚀 PLAY NOW • RACE #${raceNum} (${escapeHtml(stop.city.toUpperCase())})
+        </button>
+
+        <div class="opening-menu-grid">
+          <button type="button" class="opening-card-btn" data-menu-act="map">
+            <span class="opening-card-ico">🗺️</span>
+            <span class="opening-card-label">WORLD MAP</span>
+            <span class="opening-card-sub">500 USA &amp; Mexico Races</span>
+          </button>
+          <button type="button" class="opening-card-btn opening-card-accent" data-menu-act="workshop">
+            <span class="opening-card-ico">✨</span>
+            <span class="opening-card-label">AVATAR STATION</span>
+            <span class="opening-card-sub">9 Characters &amp; Custom Colors</span>
+          </button>
+          <button type="button" class="opening-card-btn" data-menu-act="minigame">
+            <span class="opening-card-ico">👾</span>
+            <span class="opening-card-label">CASH CHOMP</span>
+            <span class="opening-card-sub">Bonus Arcade Mini-Game</span>
+          </button>
+          <button type="button" class="opening-card-btn" data-menu-act="replays">
+            <span class="opening-card-ico">🎬</span>
+            <span class="opening-card-label">REPLAY STUDIO</span>
+            <span class="opening-card-sub">Slow-Mo Highlights</span>
+          </button>
+        </div>
+
+        <div class="opening-secondary-row">
+          <button type="button" class="opening-sec-btn" data-menu-act="boards">🏆 RACE BOARDS</button>
+          <button type="button" class="opening-sec-btn" data-menu-act="live">🌐 PLAY LIVE</button>
+          <button type="button" class="opening-sec-btn" data-menu-act="controls">🎮 CONTROLS</button>
+        </div>
+
+        <div class="opening-controls-drawer hidden" data-controls-drawer>
+          <div><strong>⬅️ ➡️ / Swipe L-R:</strong> Switch 1 Lane</div>
+          <div><strong>⬆️ / Space / Swipe Up:</strong> Jump &amp; Air Tricks</div>
+          <div><strong>⬇️ / Swipe Down:</strong> Roll / Slide</div>
+          <div><strong>Double-Tap / B:</strong> Surfboard Shield</div>
+          <div><strong>X / F:</strong> Throw Ahead • <strong>C / V:</strong> Drop Behind</div>
+        </div>
+      </div>
+    `;
+
+    panel.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement;
+      const musicBtn = target.closest<HTMLButtonElement>('[data-menu-music]');
+      if (musicBtn) {
+        this.ensureAudioUnlocked();
+        const next = gameStore.toggleSetting('musicEnabled');
+        musicBtn.textContent = next ? '🎵 ON' : '🎵 OFF';
+        audioEngine.playUiClick();
+        return;
+      }
+      const actBtn = target.closest<HTMLButtonElement>('[data-menu-act]');
+      if (!actBtn) return;
+      this.ensureAudioUnlocked();
+      audioEngine.playUiClick();
+      const act = actBtn.dataset.menuAct;
+      if (act === 'play') {
+        this.startRaceView(stop);
+      } else if (act === 'map') {
+        this.switchView('map');
+      } else if (act === 'workshop') {
+        this.switchView('workshop');
+      } else if (act === 'minigame') {
+        this.switchView('minigame');
+      } else if (act === 'replays') {
+        this.switchView('replays');
+      } else if (act === 'boards') {
+        this.switchView('boards');
+      } else if (act === 'live') {
+        this.mpModalEl.classList.remove('hidden');
+        this.renderMultiplayerModal(multiplayerManager.getSnapshot());
+      } else if (act === 'controls') {
+        panel.querySelector('[data-controls-drawer]')?.classList.toggle('hidden');
+      }
+    });
+
+    this.stageEl.appendChild(panel);
   }
 
   private mountCashChompView(): void {
