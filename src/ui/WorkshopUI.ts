@@ -131,7 +131,7 @@ export class WorkshopUI {
   private rafId: number | null = null;
   private lastFrameTime = 0;
   private elapsedTime = 0;
-  private orbitYaw = Math.PI + 0.38; // Start at stylish 3/4 front hero angle
+  private orbitYaw = Math.PI; // Face straight forward toward the camera
   private orbitVelocity = 0;
   private isDragging = false;
   private lastPointerX = 0;
@@ -649,7 +649,7 @@ export class WorkshopUI {
 
     if (this.turntableGroup) {
       if (!this.isDragging) {
-        this.orbitYaw += dt * 0.42 + this.orbitVelocity;
+        this.orbitYaw += this.orbitVelocity;
         this.orbitVelocity *= Math.pow(0.08, dt);
       }
       this.turntableGroup.rotation.y = this.orbitYaw;
