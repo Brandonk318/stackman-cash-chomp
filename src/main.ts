@@ -611,7 +611,7 @@ class NeonPegmanApp {
           <button type="button" class="opening-card-btn opening-card-accent" data-menu-act="workshop">
             <span class="opening-card-ico">✨</span>
             <span class="opening-card-label">AVATAR STATION</span>
-            <span class="opening-card-sub">9 Characters &amp; Custom Colors</span>
+            <span class="opening-card-sub">12 Characters • 4 Body Types</span>
           </button>
           <button type="button" class="opening-card-btn" data-menu-act="minigame">
             <span class="opening-card-ico">👾</span>
@@ -632,12 +632,21 @@ class NeonPegmanApp {
         </div>
 
         <div class="opening-controls-drawer hidden" data-controls-drawer>
-          <div><strong>⬅️ ➡️ / Swipe L-R:</strong> Switch 1 Lane</div>
+          <div><strong>⬅️ ➡️ / Swipe L-R:</strong> Switch 1 Lane (1-Foot Slide on Foot)</div>
           <div><strong>⬆️ / Space / Swipe Up:</strong> Jump &amp; Air Tricks</div>
-          <div><strong>⬇️ / Swipe Down:</strong> Roll / Slide</div>
+          <div><strong>⬇️ / Swipe Down:</strong> Mid-Air Fast Drop &amp; Roll / Slide</div>
           <div><strong>Double-Tap / B:</strong> Surfboard Shield</div>
           <div><strong>X / F:</strong> Throw Ahead • <strong>C / V:</strong> Drop Behind</div>
         </div>
+
+        <footer class="opening-legal-footer">
+          <span>© 2027 STACKMAN</span>
+          <span>•</span>
+          <button type="button" class="opening-legal-link" data-menu-legal="privacy">Privacy</button>
+          <span>•</span>
+          <button type="button" class="opening-legal-link" data-menu-legal="terms">Terms</button>
+        </footer>
+        <div class="opening-legal-drawer hidden" data-legal-drawer></div>
       </div>
     `;
 
@@ -649,6 +658,25 @@ class NeonPegmanApp {
         const next = gameStore.toggleSetting('musicEnabled');
         musicBtn.textContent = next ? '🎵 ON' : '🎵 OFF';
         audioEngine.playUiClick();
+        return;
+      }
+      const legalBtn = target.closest<HTMLButtonElement>('[data-menu-legal]');
+      if (legalBtn) {
+        const drawer = panel.querySelector<HTMLDivElement>('[data-legal-drawer]');
+        if (drawer) {
+          const kind = legalBtn.dataset.menuLegal;
+          const isSame = !drawer.classList.contains('hidden') && drawer.dataset.active === kind;
+          if (isSame) {
+            drawer.classList.add('hidden');
+          } else {
+            drawer.dataset.active = kind || '';
+            drawer.innerHTML =
+              kind === 'privacy'
+                ? '<strong>Privacy Notice:</strong> STACKMAN stores your game progress, custom avatars, and replays locally on your device. No personal data is collected or sold.'
+                : '<strong>Terms of Use:</strong> STACKMAN: CASH CHOMP is provided for personal entertainment. All original game artwork, audio, and code are © 2027 STACKMAN.';
+            drawer.classList.remove('hidden');
+          }
+        }
         return;
       }
       const actBtn = target.closest<HTMLButtonElement>('[data-menu-act]');

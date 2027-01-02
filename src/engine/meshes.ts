@@ -2215,39 +2215,87 @@ export function createPegmanRig(gear: ResolvedGearAppearance): PegmanRig {
           const strideAmp = 0.72 + speedRatio * 0.34;
           const bounce = Math.abs(Math.sin(runPhase)) * (0.1 + speedRatio * 0.055);
 
-          // Rhythmic athletic vertical bounce & sideways banking lean into turns
-          centerPivot.position.y = 0.86 + bounce;
-          centerPivot.rotation.z = -leanX * 0.26;
-          pelvis.rotation.y = -leanX * 0.14 + stride * 0.15;
-          pelvis.rotation.z = -stride * 0.06;
+          // One-foot board-like slide when changing lanes while running:
+          // Right foot plants & slides when going right (left foot held up still);
+          // Left foot plants & slides when going left (right foot held up still)!
+          const slideBlend =
+            speedRatio > 0.14
+              ? THREE.MathUtils.clamp((Math.abs(leanX) - 0.07) / 0.24, 0, 1)
+              : 0;
+          const slideSign = leanX >= 0 ? 1 : -1; // +1 = sliding right (right foot down), -1 = sliding left (left foot down)
+          const runWeight = 1 - slideBlend;
 
-          // Forward athletic sprinter torso lean + natural shoulder counter-rotation
-          torso.rotation.x = -0.24 - speedRatio * 0.18 + Math.abs(stride) * 0.04;
-          torso.rotation.y = -stride * 0.2;
-          torso.rotation.z = -leanX * 0.12;
+          // Rhythmic athletic vertical bounce blended into smooth low one-foot carve slide
+          centerPivot.position.y = 0.86 + bounce * runWeight - 0.07 * slideBlend;
+          centerPivot.rotation.z = -leanX * (0.26 + 0.1 * slideBlend);
+          pelvis.rotation.y = (-leanX * 0.14 + stride * 0.15) * runWeight - slideSign * 0.68 * slideBlend;
+          pelvis.rotation.z = -stride * 0.06 * runWeight;
+
+          // Forward athletic sprinter lean blended into surfer balance torso
+          torso.rotation.x = (-0.24 - speedRatio * 0.18 + Math.abs(stride) * 0.04) * runWeight - 0.12 * slideBlend;
+          torso.rotation.y = -stride * 0.2 * runWeight + slideSign * 0.16 * slideBlend;
+          torso.rotation.z = -leanX * (0.12 + 0.08 * slideBlend);
 
           // Head stays locked forward down the neon highway
-          headGroup.rotation.x = 0.2 + speedRatio * 0.14 - Math.abs(stride) * 0.03;
-          headGroup.rotation.y = stride * 0.09 + leanX * 0.18;
+          headGroup.rotation.x = (0.2 + speedRatio * 0.14 - Math.abs(stride) * 0.03) * runWeight + 0.08 * slideBlend;
+          headGroup.rotation.y = (stride * 0.09 + leanX * 0.18) * runWeight + slideSign * 0.54 * slideBlend;
           headGroup.rotation.z = leanX * 0.14;
 
-          // High-frequency alternating leg stride (+X swings thigh forward toward -Z, -X bends knee backward!)
-          leftLeg.hip.rotation.set(stride * strideAmp, 0, -0.07);
-          rightLeg.hip.rotation.set(-stride * strideAmp, 0, 0.07);
+          // Running leg targets
+          const runLHipX = stride * strideAmp;
+          const runRHipX = -stride * strideAmp;
+          const runLKneeX = -(0.22 + Math.max(0, Math.cos(runPhase - 0.35)) * (0.98 + speedRatio * 0.32));
+          const runRKneeX = -(0.22 + Math.max(0, -Math.cos(runPhase - 0.35)) * (0.98 + speedRatio * 0.32));
 
-          const leftKneeLift = 0.22 + Math.max(0, Math.cos(runPhase - 0.35)) * (0.98 + speedRatio * 0.32);
-          const rightKneeLift = 0.22 + Math.max(0, -Math.cos(runPhase - 0.35)) * (0.98 + speedRatio * 0.32);
-          leftLeg.knee.rotation.x = -leftKneeLift;
-          rightLeg.knee.rotation.x = -rightKneeLift;
+          // One-foot board-slide targets: planted foot flat & gliding, other foot held up completely still!
+          const slideLHipX = slideSign > 0 ? 0.86 : 0.14;
+          const slideLHipY = slideSign > 0 ? 0.0 : 0.38;
+          const slideLHipZ = slideSign > 0 ? -0.28 : -0.08;
+          const slideLKneeX = slideSign > 0 ? -1.32 : -0.24;
 
-          // Opposite-phase pumping sprinter arms with crisp ~90-deg bent elbows (+X forearm bends forward!)
+          const slideRHipX = slideSign > 0 ? 0.14 : 0.86;
+          const slideRHipY = slideSign > 0 ? -0.38 : 0.0;
+          const slideRHipZ = slideSign > 0 ? 0.08 : 0.28;
+          const slideRKneeX = slideSign > 0 ? -0.24 : -1.32;
+
+          leftLeg.hip.rotation.set(
+            THREE.MathUtils.lerp(runLHipX, slideLHipX, slideBlend),
+            THREE.MathUtils.lerp(0, slideLHipY, slideBlend),
+            THREE.MathUtils.lerp(-0.07, slideLHipZ, slideBlend)
+          );
+          leftLeg.knee.rotation.x = THREE.MathUtils.lerp(runLKneeX, slideLKneeX, slideBlend);
+
+          rightLeg.hip.rotation.set(
+            THREE.MathUtils.lerp(runRHipX, slideRHipX, slideBlend),
+            THREE.MathUtils.lerp(0, slideRHipY, slideBlend),
+            THREE.MathUtils.lerp(0.07, slideRHipZ, slideBlend)
+          );
+          rightLeg.knee.rotation.x = THREE.MathUtils.lerp(runRKneeX, slideRKneeX, slideBlend);
+
+          // Pumping sprinter arms blended into wide board-carve balance arms!
           const armSwing = 0.85 + speedRatio * 0.32;
-          leftArm.shoulder.rotation.set(-stride * armSwing - 0.08, 0, -0.22 - leanX * 0.16);
-          leftArm.forearm.rotation.set(1.22 + Math.max(0, -stride) * 0.36, 0, 0.16);
-          rightArm.shoulder.rotation.set(stride * armSwing - 0.08, 0, 0.22 - leanX * 0.16);
-          rightArm.forearm.rotation.set(1.22 + Math.max(0, stride) * 0.36, 0, -0.16);
+          leftArm.shoulder.rotation.set(
+            THREE.MathUtils.lerp(-stride * armSwing - 0.08, -0.14, slideBlend),
+            THREE.MathUtils.lerp(0, 0.22 * slideSign, slideBlend),
+            THREE.MathUtils.lerp(-0.22 - leanX * 0.16, -1.16, slideBlend)
+          );
+          leftArm.forearm.rotation.set(
+            THREE.MathUtils.lerp(1.22 + Math.max(0, -stride) * 0.36, 0.32, slideBlend),
+            0,
+            THREE.MathUtils.lerp(0.16, -0.16, slideBlend)
+          );
+          rightArm.shoulder.rotation.set(
+            THREE.MathUtils.lerp(stride * armSwing - 0.08, -0.14, slideBlend),
+            THREE.MathUtils.lerp(0, 0.22 * slideSign, slideBlend),
+            THREE.MathUtils.lerp(0.22 - leanX * 0.16, 1.16, slideBlend)
+          );
+          rightArm.forearm.rotation.set(
+            THREE.MathUtils.lerp(1.22 + Math.max(0, stride) * 0.36, 0.32, slideBlend),
+            0,
+            THREE.MathUtils.lerp(-0.16, 0.16, slideBlend)
+          );
 
-          whipFactor = 0.08 * speedRatio;
+          whipFactor = 0.08 * speedRatio + 0.18 * slideBlend;
         }
         break;
       }

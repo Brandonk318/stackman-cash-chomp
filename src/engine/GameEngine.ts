@@ -3040,11 +3040,11 @@ export class GameEngine {
     this.shadowTrailColor.set(this.resolveCharacterTrailColor());
     this.holoScanTex = this.createHologramScanlineTexture();
 
-    // Visible short fading holographic streak behind Stackman
+    // Visible short fading holographic streak laid FLAT on the ground behind Stackman
     const mat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.56,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -3053,7 +3053,7 @@ export class GameEngine {
     mesh.frustumCulled = false;
     world.add(mesh);
 
-    // Direct 3D Shadow Copies cloned straight from playerRig.bodyRoot (exact body, suit, head, shades & gear!)
+    // Direct 3D Shadow Copies cloned from playerRig.bodyRoot and LAID FLAT ON THE GROUND!
     const ghostCount = this.isMobileDevice ? 4 : 6;
     this.shadowTrailGhosts = [];
     for (let i = 0; i < ghostCount; i++) {
@@ -3066,7 +3066,11 @@ export class GameEngine {
         depthWrite: false,
       });
 
+      // Outer wrapper positions on ground & aligns with wall-run tilt
       const wrapper = new THREE.Group();
+      // Inner flatHolder squashes vertical depth onto the asphalt plane
+      const flatHolder = new THREE.Group();
+      flatHolder.scale.set(1.04, 0.045, 1.08);
       if (this.playerRig?.bodyRoot) {
         const clone = this.playerRig.bodyRoot.clone(true);
         const toRemove: THREE.Object3D[] = [];
@@ -3082,8 +3086,12 @@ export class GameEngine {
         for (const rm of toRemove) {
           rm.parent?.remove(rm);
         }
-        wrapper.add(clone);
+        // Lay direct character shadow copy flat along +Z on the ground!
+        clone.position.set(0, 0, 0.72);
+        clone.rotation.set(Math.PI / 2, 0, 0);
+        flatHolder.add(clone);
       }
+      wrapper.add(flatHolder);
 
       wrapper.visible = false;
       wrapper.frustumCulled = false;
@@ -3101,10 +3109,35 @@ export class GameEngine {
     if (!this.shadowTrailMesh || !this.shadowTrailPos || !this.shadowTrailCol) return;
     const now = this.worldTime;
     const maxPts = 96;
-    const trailDuration = 0.65; // Crisp, visible short streak that fades smoothly!
+    const trailDuration = 0.65; // Crisp, visible short ground streak that fades smoothly!
 
     if (this.holoScanTex) {
       this.holoScanTex.offset.y = (now * 2.2) % 1;
+    }
+
+    // Spawn crisp foot-slide sparks under the planted foot when one-foot lane-sliding on foot!
+    if (
+      !this.boardActive &&
+      !this.airborne &&
+      !this.activeWallRun &&
+      this.activeAnim === 'run' &&
+      Math.abs(this.boardTilt) > 0.22 &&
+      !this.isMobileDevice &&
+      Math.random() < 0.45
+    ) {
+      const footOffsetX = this.boardTilt > 0 ? 0.18 : -0.18;
+      this.spawnParticle(
+        this.px + footOffsetX,
+        this.py + 0.08,
+        this.pz + 0.12,
+        -this.boardTilt * 2.4,
+        1.1,
+        3.2,
+        0.16,
+        0.24,
+        0,
+        this.shadowTrailColor.getStyle()
+      );
     }
 
     const br = this.playerRig?.bodyRoot;
@@ -3114,9 +3147,13 @@ export class GameEngine {
       now - last.t >= 0.012 ||
       Math.hypot(this.px - last.x, this.py - last.y, this.pz - last.z) >= 0.25
     ) {
+      // Project shadow hologram cleanly onto the ground / hill / bus roof / wall!
+      const groundY = this.activeWallRun
+        ? this.py
+        : Math.max(this.getHillHeightAt(this.pz), this.py < 3.4 ? Math.min(this.py, 2.65) : 0);
       this.trailSamples.push({
         x: this.px,
-        y: this.py,
+        y: groundY,
         z: this.pz,
         tilt: this.wallRunTilt,
         rotX: br ? br.rotation.x : 0,
@@ -3148,31 +3185,31 @@ export class GameEngine {
     const g = this.shadowTrailColor.g;
     const b = this.shadowTrailColor.b;
 
-    // Short, bright fading energy streak connecting the direct shadow copies
+    // Flat ground-hugging short fading holographic streak connecting the laid-flat clones
     for (let i = 0; i < n; i++) {
       const s = this.trailSamples[i];
       const age = clamp((now - s.t) / trailDuration, 0, 1);
       const life = 1 - age;
-      const alpha = life * life * 0.72;
-      const upX = -Math.sin(s.tilt);
-      const upY = Math.cos(s.tilt);
-      const lowH = 0.22 + age * 0.52;
-      const highH = 1.78 - age * 0.62;
+      const alpha = life * life * 0.68;
+      const halfW = 0.62 * (0.28 + 0.72 * life);
+      const sideX = Math.cos(s.tilt) * halfW;
+      const sideY = Math.sin(s.tilt) * halfW;
+      const yBase = s.y + 0.06;
 
       const v0 = i * 2;
       const v1 = v0 + 1;
-      pos[v0 * 3] = s.x + upX * lowH;
-      pos[v0 * 3 + 1] = s.y + upY * lowH;
-      pos[v0 * 3 + 2] = s.z + 0.14;
+      pos[v0 * 3] = s.x - sideX;
+      pos[v0 * 3 + 1] = yBase - sideY;
+      pos[v0 * 3 + 2] = s.z + 0.22;
 
-      pos[v1 * 3] = s.x + upX * highH;
-      pos[v1 * 3 + 1] = s.y + upY * highH;
-      pos[v1 * 3 + 2] = s.z + 0.14;
+      pos[v1 * 3] = s.x + sideX;
+      pos[v1 * 3 + 1] = yBase + sideY;
+      pos[v1 * 3 + 2] = s.z + 0.22;
 
       col[v0 * 4] = r;
       col[v0 * 4 + 1] = g;
       col[v0 * 4 + 2] = b;
-      col[v0 * 4 + 3] = alpha * 0.5;
+      col[v0 * 4 + 3] = alpha;
 
       col[v1 * 4] = r;
       col[v1 * 4 + 1] = g;
@@ -3184,11 +3221,11 @@ export class GameEngine {
     (geo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
     geo.setDrawRange(0, (n - 1) * 6);
 
-    // Position the direct shadow-copy clones tightly along the 0.65s short streak, fading smoothly!
+    // Position the direct laid-flat shadow-copy hologram clones along the 0.65s short ground streak!
     const ghostCount = this.shadowTrailGhosts.length;
     for (let gi = 0; gi < ghostCount; gi++) {
       const gh = this.shadowTrailGhosts[gi];
-      const targetAge = ((gi + 0.55) / ghostCount) * trailDuration;
+      const targetAge = ((gi + 0.45) / ghostCount) * trailDuration;
       const targetT = now - targetAge;
       let best: typeof this.trailSamples[0] | null = null;
       for (let i = n - 1; i >= 0; i--) {
@@ -3203,13 +3240,9 @@ export class GameEngine {
       }
       const life = clamp(1 - targetAge / trailDuration, 0, 1);
       gh.group.visible = true;
-      gh.group.position.set(best.x, best.y, best.z + 0.12);
-      const cloneChild = gh.group.children[0];
-      if (cloneChild) {
-        cloneChild.position.y = best.bodyY;
-        cloneChild.rotation.set(best.rotX, best.rotY, best.rotZ);
-      }
-      gh.mat.opacity = life * life * 0.64;
+      gh.group.position.set(best.x, best.y + 0.08 + gi * 0.004, best.z + 0.16);
+      gh.group.rotation.set(0, 0, best.tilt);
+      gh.mat.opacity = life * life * 0.66;
     }
   }
 

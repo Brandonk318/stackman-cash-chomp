@@ -1,0 +1,18 @@
+{
+  "name": "STACKMAN: CASH CHOMP",
+  "short_name": "STACKMAN",
+  "description": "500-race 3D neon highway runner & arcade across the USA & Mexico with Rust/WASM physics, customizable avatars, and Cash Chomp.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#060918",
+  "theme_color": "#060918",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

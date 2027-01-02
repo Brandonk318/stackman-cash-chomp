@@ -1,35 +1,29 @@
-# 🔥 STACKMAN: CASH CHOMP
+# STACKMAN: CASH CHOMP
 
-A full 3D WebGL neon highway runner, Snatch & Grab heist tour across all **50 US States & 10 Mexico Regions**, and the Pac-Man style **STACKMAN: CASH CHOMP** arcade mini-game — built with **TypeScript, Three.js, Vite, and Web Audio API**.
+A high-speed, 500-race **3D WebGL + Rust/WebAssembly** neon highway runner and arcade game spanning 50 US states and 10 Mexican regions.
 
-## ✨ Highlights
+## Highlights
+- **500 Races & 5 Dynamic Biomes:** Drive smoothly through *Neon City Dusk*, *Desert Canyon*, *Coastal Ocean*, *Pine Mountains*, and *Aurora Snow Peaks* across USA & Mexico tours.
+- **Rust / WebAssembly Core (`rust-core`):** Compiled `wasm32-unknown-unknown` kernel powering swept anti-tunneling coin collection (up to 1,024 coins), player physics, highway traffic, and rival AI.
+- **Fluid Arcade Movement:**
+  - Smooth spring-damped 3-lane switching (1 lane per tap or swipe) with a **one-foot board-style lane slide** when running on foot.
+  - **Mid-air fast-drop slam** (`Down` / `S` / Swipe Down) preserving forward momentum straight into a low roll/slide.
+  - **10 Diverse Wall-Run Towers** (cyber glass, graffiti brick, canyon rock, neon billboard, crystal ice), **Subway-Surfers Metro Buses** to climb & hop between, **Rolling Highway Hills**, and **Open-Sky Tunnels**.
+  - **Ground-Projected Direct Shadow-Copy Hologram** trailing in a short fading streak behind your character.
+- **Avatar Creation Station:** 4 full 3D body types (**Classic**, **Bubble Man**, **Road-Sign Stickman**, **Cyber Mech**), 12 characters, custom suit & head colors, flaming hair, shades, traffic-sign surfboards, and twin gold **STACKMAN** + cash-stack chains.
+- **K-Pop × Highway Classics Procedural Soundtrack:** 6 rotating 128 BPM interactive audio sections with stereo ping-pong delay, EQ, swing, K-Pop plucks/claps, and classic highway power-chord riffs.
+- **Cash Chomp Arcade Mini-Game & Slow-Mo Replay Studio:** Built-in Pac-Man style arcade mode and instant highlight replays.
 
-### 🗺️ 500 Categorized Highway Races Across USA & Mexico
-- **60 Real Geographic Map Stops** (all 50 US states + 10 Mexico regions) on an interactive Neon Google Maps canvas with pan, zoom, search, highway shields, and draggable yellow Pegman drop-ins.
-- **9 Color-Palette Circuits (`500` Unique Races)**:
-  - 🌅 Sunset Cruiser (60) · ⚡ Cyber Midnight (60) · 🔥 Solar Inferno (60) · 🌿 Toxic Overdrive (60) · ❄️ Arctic Hyperfrost (60) · 🌴 Vaporwave Dream (60) · 🏆 Golden Heist (60) · 🌌 Quantum Eclipse (60) · 👑 Continental Apex Legends (20)
-- **14 Distinct 3D Location Sceneries**: Skyscrapers, Palm Beach, Desert Mesa, Red Rock Arches, Volcano Island, Canyon, Snow Peaks, Pine Mountains, Neon Bridge, Historic Monument, Coastal Lighthouse, Bayou, Aztec Plaza, and Neon Plains.
-- **6 Cross-Country Tour Boards** with Follow-the-Map & Go-Deeper progression.
-
-### 🚦 3D Neon Runner & Snatch-and-Grab Gameplay
-- Start on foot with magnetic 3-lane alignment, collect **Traffic-Sign Surfboards** (18 boards led by Green Interstate Exit signs, Mexican highway signs, STOP/YIELD/Route 66 signs), and double-tap to deploy your Hover-Shield board.
-- **18 Aerial Tricks & Emotes** (flips, twirls, dances, taunts), **Huge Boost Ramps** with sky rings, **Duck-Off Bonus Sidetracks**, **Skyscraper Wall-Runs**, **Rabid Super-Fans**, bustling neon crowds, dynamic speeding-up procedural synthwave music, **Slow-Mo Win Scenes**, and a multi-angle **Slow-Mo Replay Studio**.
-- **Live 3D Workshop**: Customize flat-but-3D Pegman colors, smooth glowing 3D flame hair & hairstyles, 10 shades, 10 jackets, 18 traffic-sign surfboards, and 4 crew presets.
-
-### 💰 STACKMAN: CASH CHOMP (Pac-Man Style Arcade Mini-Game)
-- Play as the flaming-hair shaded head chomping **Silver Coins (\$5)**, **Gold Coins (\$10)**, and **\$10, \$20, \$50, and \$100 bills** across a 21×21 neon maze with warp tunnels — every dollar earned deposits directly into your main bankroll!
-- Chased by **Ice Cubes** and **Pig Heads** that transform into **rainbow Sno Cones** and **bone-in glazed Hams** whenever you grab a corner **Power-Up Coin (`★`)**.
-
-## 🚀 Running Locally
-
+## Local Development
 ```bash
 npm install
 npm run dev
 ```
 
-Build for production:
-
+## Production Build
 ```bash
+# Optional: recompile Rust WASM kernel
+cd rust-core && cargo build --target wasm32-unknown-unknown --release && cp target/wasm32-unknown-unknown/release/stackman_core.wasm ../public/stackman_core.wasm && cd ..
+
 npm run build
-npm run preview
 ```
